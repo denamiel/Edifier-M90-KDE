@@ -71,6 +71,7 @@ class Window(QMainWindow):
     def show_state(self,state):
         self.state=state
         self.status.setText(f"Connecté · micrologiciel {state['firmware']} · dernière lecture confirmée" + (" · simulation" if self.demo else ""))
+        if state.get("_notice"):self.status.setText(self.status.text()+" · "+state["_notice"])
         if state["firmware"]!=KNOWN_FIRMWARE:self.status.setText(self.status.text()+" · lecture seule")
         for key,control in self.controls.items():
             value=state.get(key)
@@ -81,7 +82,7 @@ class Window(QMainWindow):
         if state.get("eq"):
             for record,(slider,_) in zip(state["eq"],self.eq_controls):slider.setValue(record[3]-6)
     def failure(self,msg):
-        self.state={};self.status.setText("Non confirmé : "+msg)
+        self.state={};self.status.setText("Dernières valeurs non confirmées : "+msg+" · Actualise avant une nouvelle commande.")
     def finished(self):
         if self.worker:
             self.worker.deleteLater();self.worker=None
