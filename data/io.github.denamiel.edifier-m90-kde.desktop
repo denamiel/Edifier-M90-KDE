@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Edifier M90 KDE
+Comment=Télécommande locale des enceintes Bluetooth Edifier M90
+Exec=edifier-m90-kde
+Icon=io.github.denamiel.edifier-m90-kde
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=true
