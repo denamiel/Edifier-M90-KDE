@@ -15,6 +15,12 @@ PROP = "org.freedesktop.DBus.Properties"
 CHAR = "org.bluez.GattCharacteristic1"
 KNOWN_FIRMWARE = "2.5.1"
 
+class TransientBLEError(RuntimeError):
+    """Retry a read or a connection, never an uncertain mutation."""
+
+def transient(error):
+    return isinstance(error, (TransientBLEError, TimeoutError, OSError)) or type(error).__name__ == "DBusError"
+
 def get(obj,key,default=None):
     return obj[key].value if key in obj else default
 
@@ -24,6 +30,7 @@ class Session:
         self.scanning = self.owned = False
         self.queue = asyncio.Queue()
         self.lock = None
+        self.stage = "Initialisation"
     async def proxy(self,path,iface):
         return self.bus.get_proxy_object("org.bluez",path,await self.bus.introspect("org.bluez",path)).get_interface(iface)
     async def objects(self):
@@ -44,38 +51,49 @@ class Session:
             if len(adapters)!=1: raise RuntimeError("Un seul adaptateur Bluetooth actif est nécessaire.")
             self.adapter = await self.proxy(adapters[0][0],ADAPTER)
             await self.adapter.call_set_discovery_filter({"Transport":Variant("s","le"),"UUIDs":Variant("as",[SEARCH])})
+            self.stage = "Détection BLE"
             await self.adapter.call_start_discovery(); self.scanning=True
+            await asyncio.sleep(2)
             for _ in range(20):
                 candidates=[(p,props) for p,v in (await self.objects()).items() if (props:=v.get(DEVICE,{})) and get(props,"Name","").upper()=="EDIFIER BLE" and SEARCH in get(props,"UUIDs",[])]
                 if candidates: break
                 await asyncio.sleep(1)
             await self.adapter.call_stop_discovery(); self.scanning=False
-            if len(candidates)!=1: raise RuntimeError("Aucune enceinte M90 unique détectée ; vérifie qu'elle est allumée.")
+            if not candidates: raise TransientBLEError("Aucune enceinte détectée ; vérifie qu’elle est allumée.")
+            if len(candidates)!=1: raise RuntimeError("Plusieurs appareils Edifier détectés ; aucun réglage envoyé.")
             path, info = candidates[0]
             self.device = await self.proxy(path,DEVICE)
             if get(info,"Connected",False): raise RuntimeError("Liaison BLE déjà utilisée par une autre application.")
+            self.stage = "Connexion BLE"
             await asyncio.wait_for(self.device.call_connect(),timeout=25); self.owned=True
-            for _ in range(28):
+            self.stage = "Découverte des services BLE"
+            for attempt in range(28):
                 data=await self.objects()
                 service=[p for p,v in data.items() if p.startswith(path+"/") and get(v.get("org.bluez.GattService1",{}),"UUID")==SERVICE]
-                if service:
+                props = data.get(path,{}).get(DEVICE,{})
+                if service and get(props,"Connected",False) and get(props,"ServicesResolved",False):
                     chars={get(v[CHAR],"UUID"):(p,v[CHAR]) for p,v in data.items() if p.startswith(service[0]+"/") and CHAR in v}
                     if RX in chars and TX in chars:break
-                if not get(data.get(path,{}).get(DEVICE,{}),"Connected",False): raise RuntimeError("Connexion BLE interrompue.")
+                if attempt >= 3 and not get(props,"Connected",False): raise TransientBLEError("Connexion BLE interrompue.")
                 await asyncio.sleep(1)
-            else: raise RuntimeError("Service de commande M90 non accessible dans l'état actuel.")
+            else: raise TransientBLEError("Service de commande M90 non accessible dans l’état actuel.")
             self.rx=await self.proxy(chars[RX][0],CHAR)
             self.tx=await self.proxy(chars[TX][0],CHAR)
             self.props=await self.proxy(chars[RX][0],PROP)
             self.kind="command" if "write-without-response" in get(chars[TX][1],"Flags",[]) else "request"
             self.props.on_properties_changed(self.changed)
-            await self.rx.call_start_notify()
+            self.stage = "Abonnement aux notifications"
+            await asyncio.sleep(.8)
+            await asyncio.wait_for(self.rx.call_start_notify(),8)
+            self.stage = "Identification du M90"
             name=await self.read("name")
             if name!="EDIFIER M90": raise RuntimeError("Le nom retourné ne correspond pas au M90 attendu.")
             self.firmware=await self.read("firmware")
             return self
-        except BaseException:
+        except BaseException as error:
             await self.__aexit__(None,None,None)
+            if transient(error):
+                raise TransientBLEError(f"{self.stage} : {error}") from error
             raise
     def changed(self,iface,changes,invalidated):
         if iface==CHAR and "Value" in changes:
@@ -95,6 +113,7 @@ class Session:
             if self.bus:self.bus.disconnect()
             if self.lock:self.lock.close();self.lock=None
     async def send(self,data):
+        await asyncio.sleep(.12)
         while not self.queue.empty(): self.queue.get_nowait()
         await asyncio.wait_for(self.tx.call_write_value(data,{"type":self.Variant("s",self.kind)}),5)
     async def read(self,key):
@@ -116,20 +135,58 @@ class Session:
             try:result[key]=await self.read(key)
             except (TimeoutError,ProtocolError):result[key]=None
         return result
-    async def change(self,key,value):
+    async def prepare_change(self,key,value):
         if self.firmware!=KNOWN_FIRMWARE:raise RuntimeError("Micrologiciel non validé ; lecture seule.")
         if key=="eq":
             if await self.read("profile")!=3:raise RuntimeError("Sélectionne le profil Custom avant d'ajuster l'égaliseur.")
             old=await self.read("eq")
             if not isinstance(value,(tuple,list)) or not 0<=value[0]<9:raise ValueError("Bande invalide")
             if tuple(old[value[0]][:3])!=tuple(value[:3]):raise RuntimeError("Les fréquences ont changé : actualise les paramètres.")
-        # The read-back, not an ACK, is authoritative. Never retry a write.
-        await self.send(setter(key,value))
-        await asyncio.sleep(3 if key=="source" else .4)
-        actual=await self.read(key)
-        if not matches(key,actual,value):raise RuntimeError("Réglage non confirmé. Actualise avant tout nouvel essai.")
-        return await self.snapshot()
+        return setter(key,value)
 
-async def execute(key=None,value=None):
-    async with Session() as session:
-        return await (session.snapshot() if key is None else session.change(key,value))
+async def execute(key=None,value=None,*,session_factory=Session,pause=asyncio.sleep):
+    """Bounded reconnection. Once a setter is attempted, only query thereafter."""
+    # Validate before opening a link. The session additionally checks firmware/EQ.
+    if key is not None:
+        setter(key,value)
+    attempted=False
+    errors=[]
+    for attempt in range(3):
+        try:
+            async with session_factory() as session:
+                if key is not None and not attempted:
+                    payload=await session.prepare_change(key,value)
+                    # Mark before the send: an ATT error may arrive after delivery.
+                    attempted=True
+                    try:
+                        await session.send(payload)
+                        await pause(3 if key=="source" else .75)
+                    except Exception as error:
+                        if not transient(error):
+                            raise
+                        errors.append("Écriture : "+str(error))
+                        # Leave this session and reconnect only to read state.
+                        raise TransientBLEError(errors[-1]) from error
+                result=await session.snapshot()
+                if not any(result.get(field) is not None for field in ("source","volume","profile","sub","eq","tone","power_save","timer","multipoint")):
+                    raise TransientBLEError("Aucun réglage relu.")
+                if attempted:
+                    actual=result.get(key)
+                    if actual is None:
+                        raise TransientBLEError("Lecture de contrôle indisponible : "+key)
+                    confirmed=matches(key,actual,value)
+                    if not confirmed:
+                        result["_notice"]="Réglage non confirmé ; état réel relu, aucune répétition automatique."
+                    elif errors:
+                        result["_notice"]="Réglage confirmé après reconnexion et lecture de contrôle."
+                elif errors:
+                    result["_notice"]="Lecture confirmée après reconnexion."
+                return result
+        except Exception as error:
+            if not transient(error):
+                raise
+            errors.append(str(error))
+            if attempt < 2:
+                await pause(2 + attempt)
+    prefix="Commande non confirmée (aucune répétition automatique)" if attempted else "Lecture BLE impossible"
+    raise TransientBLEError(prefix+" : "+errors[-1])
