@@ -2,6 +2,19 @@
 
 Télécommande indépendante, locale et non affiliée à Edifier. Préversion 0.1.0-rc.1, destinée à Fedora KDE Plasma 6 (Wayland) et à l'enceinte M90. Qt 6/PySide6, BlueZ D-Bus, aucun compte, aucun service en ligne.
 
+## Installation sur Fedora 45 (x86_64)
+
+La RC1 (`0.1.0-0.1.rc1.fc45.noarch`) est disponible dans [COPR](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/).
+
+```bash
+sudo dnf copr enable pdenams/Edifier-M90-KDE
+sudo dnf install --refresh edifier-m90-kde
+```
+
+Lancer **Edifier M90 KDE** depuis le menu des applications KDE. Les futures mises à jour seront distribuées par le même dépôt (`sudo dnf upgrade`).
+
+La [construction Fedora 45 nº 11603056](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/build/11603056/) a réussi les neuf tests de protocole et le test graphique Qt en simulation. Le paquet est présent dans les métadonnées du dépôt. Les changements de réglage sur le matériel réel restent à valider.
+
 ## Utilisation
 Allumer les enceintes, fermer l'application EDIFIER ConneX si elle tient la liaison BLE, puis cliquer sur Actualiser. La connexion de réglage ne choisit pas de sortie audio et ne crée pas d'appairage. Les paramètres n'évoluent que lorsqu'on clique sur Appliquer. Une confirmation protège les changements de volume et de source. L'interface attend le résultat de la lecture après toute commande. En cas d'échec, actualiser ; aucun retry d'une écriture.
 Le mode Custom autorise les corrections individuelles de l'égaliseur ; la fréquence lue est préservée. La liaison BLE est fermée après chaque opération. Une seule opération simultanée. Appareil éteint/injoignable : aucun réglage affiché comme confirmé.
