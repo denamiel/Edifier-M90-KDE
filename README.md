@@ -4,7 +4,7 @@ Télécommande indépendante, locale et non affiliée à Edifier. Préversion 0.
 
 ## Installation sur Fedora 45 (x86_64)
 
-La RC6 (`0.1.0-0.6.rc6.fc45.noarch`) est disponible dans [COPR](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/).
+La RC7 (`0.1.0-0.7.rc7.fc45.noarch`) est disponible dans [COPR](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/).
 
 ```bash
 sudo dnf copr enable pdenams/Edifier-M90-KDE
@@ -13,7 +13,7 @@ sudo dnf install --refresh edifier-m90-kde
 
 Lancer **Edifier M90 KDE** depuis le menu des applications KDE. Les futures mises à jour seront distribuées par le même dépôt (`sudo dnf upgrade`).
 
-La [construction Fedora 45 nº 11604802](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/build/11604802/) a réussi les 42 tests (35 de protocole, détection, reconnexion et sécurité du volume, sept d'interaction Qt), ainsi que le test graphique de démarrage en simulation. Le paquet est présent dans les métadonnées du dépôt. Les changements de réglage sur le matériel réel restent à valider.
+La [construction Fedora 45 nº 11604878](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/build/11604878/) a réussi les 52 tests (45 du moteur BLE et sept d'interaction Qt), ainsi que le test graphique de démarrage en simulation. Le paquet est présent dans les métadonnées du dépôt. Les changements de réglage sur le matériel réel restent à valider.
 
 ## Utilisation
 Allumer les enceintes et fermer l'application EDIFIER ConneX si elle tient la liaison BLE. La RC4 lit automatiquement les réglages au démarrage ; le bouton Actualiser permet de relancer une lecture. Les commandes restent grisées tant que les valeurs ne sont pas confirmées. La sortie caisson conserve les trois niveaux documentés, sans émulation de réglages intermédiaires. La connexion de réglage ne choisit pas de sortie audio et ne crée pas d'appairage. Les listes et interrupteurs réagissent immédiatement à une action de l'utilisateur. Les curseurs de volume et d'égaliseur transmettent un réglage seulement après le relâchement ou 300 ms de pause au clavier/à la molette. Une confirmation protège les augmentations soudaines de volume (12 pas ou plus). Le moteur relit le volume immédiatement avant l'envoi ; si le volume réel est inférieur à celui approuvé et que l'augmentation devient importante, la commande est bloquée et la valeur réelle affichée. L'interface attend le résultat de la lecture ciblée après toute commande ; les autres réglages restent ceux de leurs lectures précédentes. Actualiser permet une lecture complète. En cas d'échec BLE, l'application effectue au plus trois tentatives de connexion ou de lecture. Une écriture n'est jamais répétée automatiquement ; en cas d'erreur ATT, seule une lecture de contrôle est effectuée après reconnexion. Si elle ne confirme pas le réglage, l'application indique l'état réel relu ou conserve les commandes grisées jusqu'à une nouvelle lecture.
