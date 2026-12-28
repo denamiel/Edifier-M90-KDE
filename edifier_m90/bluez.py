@@ -2,6 +2,8 @@
 import asyncio
 import fcntl
 import os
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from .protocol import READS, decode, frame, parse, setter, matches, ProtocolError
 
@@ -17,6 +19,9 @@ KNOWN_FIRMWARE = "2.5.1"
 
 class TransientBLEError(RuntimeError):
     """Retry a read or a connection, never an uncertain mutation."""
+
+class NoAdvertisementError(TransientBLEError):
+    """Discovery found no fresh candidate within its polling budget."""
 
 class VolumeConfirmationRequired(RuntimeError):
     """The actual volume differs from the level the user approved."""
@@ -43,11 +48,11 @@ def matching_devices(data,adapter_path):
             and get(props,"Name","").upper()=="EDIFIER BLE"
             and SEARCH in get(props,"UUIDs",[])]
 
-async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep):
+async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep,max_polls=80):
     """Never use a cached device without a present advertising RSSI.
     Wait for a busy link to be released, without disconnecting another client."""
     busy_count=0
-    for _ in range(80):
+    for _ in range(max_polls):
         candidates=matching_devices(await objects(),adapter_path)
         active=[(path,props) for path,props in candidates
                 if get(props,"RSSI") is not None or get(props,"Connected",False)]
@@ -63,7 +68,7 @@ async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep):
         else:
             busy_count=0
         await pause(.25)
-    raise TransientBLEError("Aucune annonce BLE des M90 reçue. Vérifie que les enceintes sont accessibles.")
+    raise NoAdvertisementError("Aucune annonce BLE des M90 reçue. Vérifie que les enceintes sont accessibles.")
 
 async def wait_for_gatt(objects,path,*,pause=asyncio.sleep,disconnected=lambda:None):
     """Poll every 250 ms, preserving the original 28 s maximum deadline."""
@@ -112,14 +117,8 @@ class Session:
             if len(adapters)!=1: raise RuntimeError("Un seul adaptateur Bluetooth actif est nécessaire.")
             adapter_path=adapters[0][0]
             self.adapter = await self.proxy(adapter_path,ADAPTER)
-            await self.adapter.call_set_discovery_filter({"Transport":Variant("s","le"),
-                "UUIDs":Variant("as",[SEARCH]),"DuplicateData":Variant("b",True)})
             self.stage = "Détection BLE"
-            await self.adapter.call_start_discovery(); self.scanning=True
-            # Allow the adapter to receive an advertisement, avoiding a stale cache.
-            await asyncio.sleep(.15)
-            path,info=await detect_candidate(self.objects,adapter_path)
-            await self.adapter.call_stop_discovery(); self.scanning=False
+            path,info=await self.discover(adapter_path)
             self.path=path
             self.device = await self.proxy(path,DEVICE)
             if hasattr(self.device,"on_disconnected"):
@@ -157,6 +156,25 @@ class Session:
             if transient(error):
                 raise TransientBLEError(f"{self.stage} : {error}") from error
             raise
+    async def discover(self,adapter_path,*,pause=asyncio.sleep,detect=detect_candidate):
+        """Try a filtered scan, then general LE discovery if no advert arrived.
+        Identity and fresh RSSI are still required by detect_candidate in both scans.
+        No other discovered device is connected or queried.
+        """
+        for filtered,polls in ((True,32),(False,48)):
+            args={"Transport":self.Variant("s","le"),"DuplicateData":self.Variant("b",True)}
+            if filtered:args["UUIDs"]=self.Variant("as",[SEARCH])
+            await self.adapter.call_set_discovery_filter(args)
+            await self.adapter.call_start_discovery()
+            self.scanning=True
+            try:
+                await pause(.15)
+                return await detect(self.objects,adapter_path,pause=pause,max_polls=polls)
+            except NoAdvertisementError:
+                if not filtered:raise
+            finally:
+                await self.adapter.call_stop_discovery()
+                self.scanning=False
     def disconnected(self,reason,message):
         legal={"org.bluez.Reason.Timeout":"Délai de connexion Bluetooth expiré",
                "org.bluez.Reason.Remote":"Déconnexion par l’enceinte",
@@ -188,6 +206,11 @@ class Session:
         finally:
             if self.bus:self.bus.disconnect()
             if self.lock:self.lock.close();self.lock=None
+    async def reusable(self):
+        if not self.owned or not self.path or self.disconnect_reason:return False
+        props=(await self.objects()).get(self.path,{}).get(DEVICE,{})
+        return (not self.disconnect_reason and get(props,"Connected",False)
+                and get(props,"ServicesResolved",False))
     async def send(self,data):
         if self.disconnect_reason:raise TransientBLEError(self.disconnect_reason)
         # Preserve the minimum spacing between writes, but start the first
@@ -292,3 +315,95 @@ async def execute(key=None,value=None,*,approved_floor=None,session_factory=Sess
                 await pause(2 + attempt)
     prefix="Commande non confirmée (aucune répétition automatique)" if attempted else "Lecture BLE impossible"
     raise TransientBLEError(prefix+" : "+errors[-1])
+
+class SessionPool:
+    """Reuse only an identified link owned by this process, for a short idle period.
+    No periodic commands, no reconnection in the background, no external link adoption.
+    All methods run in one asyncio loop; a gate serializes operations and idle cleanup.
+    """
+    def __init__(self,session_factory=Session,idle_seconds=15):
+        self.factory=session_factory
+        self.idle_seconds=idle_seconds
+        self.session=None
+        self.gate=asyncio.Lock()
+        self.idle_handle=None
+        self.closed=False
+    def _cancel_idle(self):
+        if self.idle_handle is not None:
+            self.idle_handle.cancel()
+            self.idle_handle=None
+    async def _release(self):
+        old,self.session=self.session,None
+        if old is not None:
+            await old.__aexit__(None,None,None)
+    def _arm_idle(self):
+        # The task obtains the gate before closing; a new operation cancels the
+        # timer or changes its generation, so a stale callback cannot close it.
+        loop=asyncio.get_running_loop()
+        marker=object()
+        self.idle_generation=marker
+        self.idle_handle=loop.call_later(self.idle_seconds,
+                    lambda:loop.create_task(self._expire(marker)))
+    async def _expire(self,marker):
+        async with self.gate:
+            if self.idle_generation is marker:
+                self._cancel_idle()
+                await self._release()
+    @asynccontextmanager
+    async def acquire(self):
+        async with self.gate:
+            if self.closed:raise RuntimeError("Connexion fermée.")
+            self._cancel_idle()
+            self.idle_generation=None
+            try:
+                if self.session is not None:
+                    try:
+                        reusable=await asyncio.wait_for(self.session.reusable(),3)
+                    except Exception:
+                        reusable=False
+                    if not reusable:await self._release()
+                if self.session is None:
+                    candidate=self.factory()
+                    self.session=await candidate.__aenter__()
+                yield self.session
+            except BaseException:
+                await self._release()
+                raise
+            else:
+                self._arm_idle()
+    async def close(self):
+        async with self.gate:
+            self.closed=True
+            self._cancel_idle()
+            self.idle_generation=None
+            await self._release()
+
+class ReuseBackend:
+    """Bridge the per-operation Qt workers to one long-lived asyncio loop."""
+    def __init__(self,session_factory=Session,idle_seconds=15):
+        self.loop=asyncio.new_event_loop()
+        self.pool=SessionPool(session_factory,idle_seconds)
+        self.thread=threading.Thread(target=self._serve,daemon=True,name="M90-BLE")
+        self.thread.start()
+        self.closed=False
+    def _serve(self):
+        asyncio.set_event_loop(self.loop)
+        try:self.loop.run_forever()
+        finally:
+            pending=asyncio.all_tasks(self.loop)
+            for task in pending:task.cancel()
+            if pending:self.loop.run_until_complete(asyncio.gather(*pending,return_exceptions=True))
+            self.loop.close()
+    async def execute(self,key=None,value=None,*,approved_floor=None):
+        if self.closed:raise RuntimeError("Connexion fermée.")
+        future=asyncio.run_coroutine_threadsafe(execute(key,value,
+            approved_floor=approved_floor,session_factory=self.pool.acquire),self.loop)
+        return await asyncio.wrap_future(future)
+    def close(self):
+        if self.closed:return
+        self.closed=True
+        future=asyncio.run_coroutine_threadsafe(self.pool.close(),self.loop)
+        try:future.result(timeout=12)
+        finally:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            self.thread.join(timeout=3)
