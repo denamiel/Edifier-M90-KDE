@@ -1,0 +1,46 @@
+name: Vérifier Edifier M90 KDE widget RC3 distribué par COPR
+on:
+  push:
+    branches: [codex/verification-widget-rc3]
+    paths: [.github/workflows/verify-widget-rc3.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container: fedora:45
+    steps:
+      - name: Vérifier la distribution signée et le plasmoïde installé
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins
+          dnf -y copr enable pdenams/Edifier-M90-KDE
+          repo=copr:copr.fedorainfracloud.org:pdenams:Edifier-M90-KDE
+          found=0
+          for attempt in {1..20}; do
+            dnf --repo="$repo" --refresh repoquery --qf '%{name} %{epoch} %{version} %{release} %{arch}' edifier-m90-kde-widget | tee repo-versions
+            if grep -F '0.1.0 0.3.rc3.fc45 x86_64' repo-versions; then found=1; break; fi
+            sleep 15
+          done
+          test "$found" = 1
+          dnf --repo="$repo" download 'edifier-m90-kde-widget-0.1.0-0.3.rc3.fc45.x86_64'
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' ./*.rpm)" = 'edifier-m90-kde-widget-0.1.0-0.3.rc3.fc45.x86_64'
+          rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/Edifier-M90-KDE/pubkey.gpg
+          rpmkeys --checksig --verbose *.rpm | tee signature
+          grep -Ei 'signature.*OK' signature
+          dnf -y install ./*.rpm
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.3.rc3.fc45'
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.8.rc8.fc45'
+          applet=/usr/share/plasma/plasmoids/org.denamiel.edifierm90
+          test -s "$applet/contents/ui/FrostedBackground.qml"
+          grep -F '<entry name="backgroundMode" type="Int"><default>0' "$applet/contents/config/main.xml"
+          grep -F '<entry name="blurStrength" type="Int"><default>65' "$applet/contents/config/main.xml"
+          grep -F 'Verre dépoli' "$applet/contents/ui/ConfigGeneral.qml"
+          grep -F 'QQC2.ToolTip.text: "Actualiser' "$applet/contents/ui/main.qml"
+          grep -F 'Accessible.description: m90.message' "$applet/contents/ui/main.qml"
+          ! grep -F 'text: m90.message' "$applet/contents/ui/main.qml"
+          rpm -V edifier-m90-kde-widget
+          rpm -V edifier-m90-kde
+          echo 'Edifier widget RC3 : dépôt, signature, installation et moteur RC8 inchangé vérifiés'
