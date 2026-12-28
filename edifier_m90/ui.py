@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButt
     QSpinBox,QDoubleSpinBox,QCheckBox,QVBoxLayout,QHBoxLayout,QFormLayout,QGroupBox,
     QMessageBox,QSlider,QTabWidget)
 from . import APP_ID, VERSION
-from .bluez import execute, KNOWN_FIRMWARE
+from .bluez import ReuseBackend, KNOWN_FIRMWARE
 from .demo import Demo
 from .protocol import SOURCES,PROFILES,SUB,FREQUENCIES
 
@@ -25,7 +25,8 @@ class Worker(QThread):
 
 class Window(QMainWindow):
     def __init__(self,demo=False):
-        super().__init__();self.backend=Demo().execute if demo else execute
+        super().__init__();self.connection=None if demo else ReuseBackend()
+        self.backend=Demo().execute if demo else self.connection.execute
         self.demo=demo;self.worker=None;self.state={};self.controls={};self.eq_controls=[];self.slider_timers=[]
         self.initial_read_started=False;self.initial_read_queued=False
         self.setWindowTitle("Edifier M90 KDE"+(" — simulation" if demo else ""))
@@ -178,5 +179,7 @@ def main():
             valid = w.state.get("source")==2 and w.volume.value()==12 and w.controls["profile"].currentData()==0
             app.exit(0 if valid else 1)
         QTimer.singleShot(100,finished)
-    return app.exec()
+    try:return app.exec()
+    finally:
+        if w.connection is not None:w.connection.close()
 if __name__=="__main__":sys.exit(main())
