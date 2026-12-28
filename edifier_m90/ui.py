@@ -14,10 +14,13 @@ from .protocol import SOURCES,PROFILES,SUB,FREQUENCIES
 class Worker(QThread):
     result=Signal(object)
     failure=Signal(str)
-    def __init__(self, backend,key,value):
+    def __init__(self, backend,key,value,approved_floor=None):
         super().__init__();self.backend,self.key,self.value=backend,key,value
+        self.approved_floor=approved_floor
     def run(self):
-        try:self.result.emit(asyncio.run(self.backend(self.key,self.value)))
+        try:
+            kwargs={"approved_floor":self.approved_floor} if self.approved_floor is not None else {}
+            self.result.emit(asyncio.run(self.backend(self.key,self.value,**kwargs)))
         except Exception as e:self.failure.emit(str(e) or type(e).__name__)
 
 class Window(QMainWindow):
@@ -129,12 +132,12 @@ class Window(QMainWindow):
         self.initial_read_queued=False
         if self.isVisible() and not self.initial_read_started:
             self.start()
-    def start(self,key=None,value=None):
+    def start(self,key=None,value=None,approved_floor=None):
         if self.worker is not None:return
         self.initial_read_started=True
         self.cancel_pending()
         self.status.setText("Lecture Bluetooth en cours…" if key is None else "Application et vérification du réglage…")
-        self.worker=Worker(self.backend,key,value);self.worker.result.connect(self.show_state);self.worker.failure.connect(self.failure);self.worker.finished.connect(self.finished);self.worker.start();self.configure()
+        self.worker=Worker(self.backend,key,value,approved_floor);self.worker.result.connect(self.show_state);self.worker.failure.connect(self.failure);self.worker.finished.connect(self.finished);self.worker.start();self.configure()
     def apply(self,key):
         c=self.controls[key]
         if self.worker is not None or not c.isEnabled() or self.state.get(key) is None:return
@@ -142,12 +145,14 @@ class Window(QMainWindow):
         previous=self.state[key]
         if value==previous:return
         # A large sudden volume increase deserves one explicit confirmation.
+        approved_floor=None
         if key=="volume" and not self.demo and value-previous>=12:
             self.cancel_pending()
             if QMessageBox.question(self,"Confirmer le volume",f"Augmenter le volume de {previous}/50 à {value}/50 ?")!=QMessageBox.StandardButton.Yes:
                 c.setValue(previous)
                 return
-        self.start(key,value)
+            approved_floor=previous
+        self.start(key,value,approved_floor)
     def apply_eq(self,index):
         slider=self.eq_controls[index]
         if self.worker is not None or not slider.isEnabled() or not self.state.get("eq"):return
