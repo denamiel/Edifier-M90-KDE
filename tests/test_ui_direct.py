@@ -16,13 +16,13 @@ class TestDirectUI(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
         cls.app=QApplication.instance() or QApplication([])
     def setUp(self):
-        self.w=Window(True);self.w.show();self.demo=Demo();self.calls=[]
+        self.w=Window(True);self.demo=Demo();self.calls=[]
         async def record(key,value):
             self.calls.append((key,value))
             return await self.demo.execute(key,value)
         self.w.backend=record
-        self.w.start()
-        self.wait_idle()
+        self.w.show()
+        self.wait(.15);self.wait_idle()
     def tearDown(self):
         self.wait_idle()
         self.w.close();self.app.processEvents()
@@ -35,6 +35,12 @@ class TestDirectUI(unittest.TestCase):
         while self.w.worker is not None and time.monotonic()<end:
             self.app.processEvents();time.sleep(.01)
         self.assertIsNone(self.w.worker)
+    def test_startup_is_single_read(self):
+        self.wait(.4)
+        self.assertEqual(self.calls,[(None,None)])
+        self.assertTrue(self.w.volume.isEnabled())
+        self.w.hide();self.w.show();self.wait(.4)
+        self.assertEqual(self.calls,[(None,None)])
     def test_reload_never_writes(self):
         self.wait(.45)
         self.assertEqual(self.calls,[(None,None)])
