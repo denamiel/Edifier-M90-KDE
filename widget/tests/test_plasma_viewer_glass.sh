@@ -31,10 +31,11 @@ for render in opengl software; do
   for marker in 'root' 'controls' 'configuration chargée' 'configuration appliquée' 'lecture simulée' 'profil et EQ relus' 'EQ confirmé'; do grep -F "EdifierWidget smoke: $marker" "$work/$render.log"; done
   # The upstream desktop containment calls a ShellCorona method that ViewerCorona does not provide.
   # Exclude only the precisely observed warning of the copied test containment.
-  sed '/org\.denamiel\.meteo\.qacontainment\/contents\/ui\/main\.qml:81: TypeError: Property .isScreenUiReady. of object Plasma::Corona.*is not a function/d' "$work/$render.log" > "$work/$render.checked.log"
+  sed '/org\.denamiel\.edifierm90\.qacontainment\/contents\/ui\/main\.qml:81: TypeError: Property .isScreenUiReady. of object Plasma::Corona.*is not a function/d' "$work/$render.log" > "$work/$render.checked.log"
   if grep -E 'TypeError|ReferenceError|Binding loop|Cannot assign|Invalid property|is not a type' "$work/$render.checked.log"; then exit 1; fi
   grep -F 'EDIFIER_KDE_QA transparent true' "$work/$render.log"
   grep -F 'EDIFIER_KDE_QA standard true' "$work/$render.log"
+  grep -F 'EDIFIER_KDE_QA compact tooltip and controls true' "$work/$render.log"
   if [[ "$render" == software ]]; then
     grep -F 'EDIFIER_KDE_QA fallback true' "$work/$render.log"
   else

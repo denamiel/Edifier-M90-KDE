@@ -52,6 +52,8 @@ instrument='''
                     return
                 } else if (phase===5) {
                     console.info("EDIFIER_KDE_QA standard", !glass.ready && Plasmoid.backgroundHints===(PlasmaCore.Types.DefaultBackground | PlasmaCore.Types.ConfigurableBackground))
+                    if (m90.available && refreshButton.Accessible.description===m90.message && refreshButton.icon.name==="view-refresh" && controlsList.implicitHeight>0 && scroll.contentHeight>=controlsList.implicitHeight)
+                        console.info("EDIFIER_KDE_QA compact tooltip and controls",true)
                     stop()
                     return
                 }

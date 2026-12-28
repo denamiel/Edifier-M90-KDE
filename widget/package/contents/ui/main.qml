@@ -157,7 +157,7 @@ PlasmoidItem {
         readonly property bool glassReady: glass.ready
         readonly property int padding: glassReady ? Kirigami.Units.largeSpacing : 0
         Layout.minimumWidth: Kirigami.Units.gridUnit * (root.detailed ? 17 : 10) + 2 * padding
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 6 + 2 * padding
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 4 + 2 * padding
         Layout.preferredWidth: Kirigami.Units.gridUnit * (root.detailed ? 23 : 15) + 2 * padding
         Layout.preferredHeight: Kirigami.Units.gridUnit * 15 + 2 * padding
         implicitWidth: Layout.preferredWidth
@@ -182,7 +182,22 @@ PlasmoidItem {
             Kirigami.Icon { visible: Plasmoid.configuration.showTitle; source: Plasmoid.icon; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
             PC.Label { visible: Plasmoid.configuration.showTitle; text: "Edifier M90"; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
             Item { Layout.fillWidth: !Plasmoid.configuration.showTitle }
-            PC.ToolButton { icon.name: "view-refresh"; Accessible.name: "Actualiser"; enabled: !m90.busy; onClicked: { root.pendingVolume = -1; m90.refresh() } }
+            Item {
+                implicitWidth: refreshButton.implicitWidth
+                implicitHeight: refreshButton.implicitHeight
+                HoverHandler { id: refreshHover }
+                QQC2.ToolTip.visible: refreshHover.hovered
+                QQC2.ToolTip.text: "Actualiser\n" + m90.message
+                PC.ToolButton {
+                    id: refreshButton
+                    anchors.fill: parent
+                    icon.name: !m90.available && !m90.busy ? "dialog-warning" : "view-refresh"
+                    Accessible.name: "Actualiser"
+                    Accessible.description: m90.message
+                    enabled: !m90.busy
+                    onClicked: { root.pendingVolume = -1; m90.refresh() }
+                }
+            }
         }
         QQC2.ScrollView {
             id: scroll
@@ -190,8 +205,10 @@ PlasmoidItem {
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
+            contentHeight: controlsList.implicitHeight
             QQC2.ScrollBar.horizontal.policy: QQC2.ScrollBar.AlwaysOff
             ColumnLayout {
+                id: controlsList
                 width: scroll.availableWidth
                 spacing: Kirigami.Units.smallSpacing
                 RowLayout {
@@ -259,13 +276,6 @@ PlasmoidItem {
                     }
                 }
             }
-        }
-        PC.Label {
-            Layout.fillWidth: true
-            text: m90.message
-            opacity: 0.8
-            wrapMode: Text.Wrap
-            font.pointSize: Kirigami.Theme.smallFont.pointSize
         }
         }
     }
