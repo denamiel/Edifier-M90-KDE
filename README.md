@@ -1,6 +1,6 @@
 # Edifier M90 KDE
 
-Télécommande indépendante, locale et non affiliée à Edifier. Préversion 0.1.0-rc.3, destinée à Fedora KDE Plasma 6 (Wayland) et à l'enceinte M90. Qt 6/PySide6, BlueZ D-Bus, aucun compte, aucun service en ligne.
+Télécommande indépendante, locale et non affiliée à Edifier. Préversion 0.1.0-rc.4, destinée à Fedora KDE Plasma 6 (Wayland) et à l'enceinte M90. Qt 6/PySide6, BlueZ D-Bus, aucun compte, aucun service en ligne.
 
 ## Installation sur Fedora 45 (x86_64)
 
@@ -16,9 +16,13 @@ Lancer **Edifier M90 KDE** depuis le menu des applications KDE. Les futures mise
 La [construction Fedora 45 nº 11603088](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/build/11603088/) a réussi les 21 tests (neuf de protocole, six de reconnexion et six d'interaction Qt), ainsi que le test graphique de démarrage en simulation. Le paquet est présent dans les métadonnées du dépôt. Les changements de réglage sur le matériel réel restent à valider.
 
 ## Utilisation
-Allumer les enceintes, fermer l'application EDIFIER ConneX si elle tient la liaison BLE, puis cliquer sur Actualiser. La connexion de réglage ne choisit pas de sortie audio et ne crée pas d'appairage. Les listes et interrupteurs réagissent immédiatement à une action de l'utilisateur. Les curseurs de volume et d'égaliseur transmettent un réglage seulement après le relâchement ou 300 ms de pause au clavier/à la molette. Une confirmation protège les augmentations soudaines de volume (12 pas ou plus). L'interface attend le résultat de la lecture après toute commande. En cas d'échec BLE, l'application effectue au plus trois tentatives de connexion ou de lecture. Une écriture n'est jamais répétée automatiquement ; en cas d'erreur ATT, seule une lecture de contrôle est effectuée après reconnexion. Si elle ne confirme pas le réglage, l'application indique l'état réel relu ou conserve les commandes grisées jusqu'à une nouvelle lecture.
+Allumer les enceintes et fermer l'application EDIFIER ConneX si elle tient la liaison BLE. La RC4 lit automatiquement les réglages au démarrage ; le bouton Actualiser permet de relancer une lecture. Les commandes restent grisées tant que les valeurs ne sont pas confirmées. La sortie caisson conserve les trois niveaux documentés, sans émulation de réglages intermédiaires. La connexion de réglage ne choisit pas de sortie audio et ne crée pas d'appairage. Les listes et interrupteurs réagissent immédiatement à une action de l'utilisateur. Les curseurs de volume et d'égaliseur transmettent un réglage seulement après le relâchement ou 300 ms de pause au clavier/à la molette. Une confirmation protège les augmentations soudaines de volume (12 pas ou plus). L'interface attend le résultat de la lecture après toute commande. En cas d'échec BLE, l'application effectue au plus trois tentatives de connexion ou de lecture. Une écriture n'est jamais répétée automatiquement ; en cas d'erreur ATT, seule une lecture de contrôle est effectuée après reconnexion. Si elle ne confirme pas le réglage, l'application indique l'état réel relu ou conserve les commandes grisées jusqu'à une nouvelle lecture.
 Le mode Custom autorise les corrections individuelles de l'égaliseur ; la fréquence lue est préservée. La liaison BLE est fermée après chaque opération. Une seule opération simultanée. Appareil éteint/injoignable : aucun réglage affiché comme confirmé.
 Aucune mise à jour de firmware, aucun reset, aucune commande de lecture audio, aucun arrêt forcé. Seul le firmware 2.5.1 permet les écritures ; les autres restent en lecture seule. La mise sous tension depuis la veille n'est pas implémentée.
+
+## RC4 : lecture au démarrage
+
+Une lecture initiale est déclenchée à l'ouverture de la fenêtre. Elle ne modifie aucun réglage et ne se répète pas quand la fenêtre est masquée puis affichée. Les listes de sélection indiquent « Non lu » avant la première lecture.
 
 ## RC3 : commandes directes
 
