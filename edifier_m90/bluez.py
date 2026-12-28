@@ -40,7 +40,7 @@ def get(obj,key,default=None):
 def readback_fields(key):
     """Only newly affected values are queried after a setting change."""
     return {"source":("source","volume","profile","eq"),
-            "profile":("profile","eq")}.get(key,(key,))
+            "profile":("profile","source","eq")}.get(key,(key,"source"))
 
 def matching_devices(data,adapter_path):
     return [(path,props) for path,obj in data.items()
@@ -237,10 +237,24 @@ class Session:
             if prefix==0xBB and (g,o)==(group,op):return parse(key,payload)
     async def snapshot(self,keys=None):
         result={"name":"EDIFIER M90","firmware":self.firmware}
-        for key in READS if keys is None else keys:
+        fields=tuple(READS if keys is None else keys)
+        for index,key in enumerate(fields):
             if key in result:continue
+            # The EQ is only editable in Custom. Avoid another query when a
+            # confirmed preset is selected, and never retain an old curve.
+            if key=="eq" and result.get("profile") in (0,1,2):
+                result[key]=None
+                continue
             try:result[key]=await self.read(key)
-            except (TimeoutError,ProtocolError):result[key]=None
+            except Exception as error:
+                if isinstance(error,(TimeoutError,ProtocolError)):
+                    result[key]=None
+                elif keys is not None and index>0 and result.get(fields[0]) is not None and transient(error):
+                    # The requested setting was actually read. A subsequent
+                    # optional source/EQ query must not invalidate that evidence.
+                    for remaining in fields[index:]:result[remaining]=None
+                    break
+                else:raise
         return result
     async def prepare_change(self,key,value,*,approved_floor=None):
         if self.firmware!=KNOWN_FIRMWARE:raise RuntimeError("Micrologiciel non validé ; lecture seule.")
@@ -282,7 +296,7 @@ async def execute(key=None,value=None,*,approved_floor=None,session_factory=Sess
                     attempted=True
                     try:
                         await session.send(payload)
-                        await pause(3 if key=="source" else .75)
+                        await pause(3 if key=="source" else .25)
                     except Exception as error:
                         if not transient(error):
                             raise
@@ -298,10 +312,21 @@ async def execute(key=None,value=None,*,approved_floor=None,session_factory=Sess
                     if actual is None:
                         raise TransientBLEError("Lecture de contrôle indisponible : "+key)
                     confirmed=matches(key,actual,value)
+                    if not confirmed and key!="source" and not errors:
+                        await pause(.35)
+                        # Re-read the same requested property only once, without
+                        # writing a second time. Re-read related values too.
+                        result=await session.snapshot(readback_fields(key))
+                        result["_partial"]=True
+                        actual=result.get(key)
+                        if actual is None:raise TransientBLEError("Lecture de contrôle indisponible : "+key)
+                        confirmed=matches(key,actual,value)
                     if not confirmed:
                         result["_notice"]="Réglage non confirmé ; état réel relu, aucune répétition automatique."
                     elif errors:
                         result["_notice"]="Réglage confirmé après reconnexion et lecture de contrôle."
+                    if result.get("source") is None:
+                        result["_notice"]=(result.get("_notice","")+" · Source non relue.").strip(" ·")
                 elif errors:
                     result["_notice"]="Lecture confirmée après reconnexion."
                 return result
@@ -370,7 +395,9 @@ class SessionPool:
                 await self._release()
                 raise
             else:
-                self._arm_idle()
+                if getattr(self.session,"disconnect_reason",None):
+                    await self._release()
+                else:self._arm_idle()
     async def close(self):
         async with self.gate:
             self.closed=True
