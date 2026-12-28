@@ -1,4 +1,4 @@
-%global commit 212497967e3913faa0bd5890c0da2a88368d3cc7
+%global commit a42671466feaf0c2e8caea22cf8b699f618612a8
 %global appletid org.denamiel.edifierm90
 
 Name:           edifier-m90-kde-widget
