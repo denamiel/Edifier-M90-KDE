@@ -13,6 +13,7 @@ class VolumeDevice(Session):
     async def __aexit__(self,*_):pass
     async def read(self,key):
         self.reads.append(key)
+        if key=="source":return 4
         if key!="volume":raise AssertionError(key)
         return self.actual
     async def send(self,data):
@@ -34,7 +35,7 @@ class VolumeGuardTests(unittest.IsolatedAsyncioTestCase):
         state=await execute("volume",35,approved_floor=10,session_factory=lambda:d,pause=no_wait)
         self.assertEqual(d.writes,[setter("volume",35)])
         self.assertEqual(state["volume"],35)
-        self.assertEqual(d.reads,["volume","volume"])
+        self.assertEqual(d.reads,["volume","volume","source"])
     async def test_approval_invalid_after_external_decrease(self):
         d=VolumeDevice(5)
         state=await execute("volume",35,approved_floor=10,session_factory=lambda:d,pause=no_wait)
