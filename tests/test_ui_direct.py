@@ -52,6 +52,9 @@ class TestDirectUI(unittest.TestCase):
         c.activated.emit(c.currentIndex());self.wait_idle()
         self.assertEqual(self.calls,[(None,None),("sub",2)])
         self.assertEqual(self.w.state["sub"],2)
+        self.assertEqual(self.w.state["volume"],12)
+        self.assertTrue(self.w.volume.isEnabled())
+        self.assertIn("lectures précédentes",self.w.status.text())
     def test_direct_switch(self):
         c=self.w.controls["multipoint"]
         c.click();self.wait_idle()
