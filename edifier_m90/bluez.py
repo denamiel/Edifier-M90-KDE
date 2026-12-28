@@ -18,6 +18,14 @@ KNOWN_FIRMWARE = "2.5.1"
 class TransientBLEError(RuntimeError):
     """Retry a read or a connection, never an uncertain mutation."""
 
+class VolumeConfirmationRequired(RuntimeError):
+    """The actual volume differs from the level the user approved."""
+    def __init__(self,current,target):
+        self.current=current
+        self.target=target
+        super().__init__(f"Volume actuel {current}/50 ; hausse à {target}/50 non envoyée. "
+                         "Choisis à nouveau ce niveau pour confirmer si tu le souhaites.")
+
 def transient(error):
     return isinstance(error, (TransientBLEError, TimeoutError, OSError)) or type(error).__name__ == "DBusError"
 
@@ -39,7 +47,7 @@ async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep):
     """Never use a cached device without a present advertising RSSI.
     Wait for a busy link to be released, without disconnecting another client."""
     busy_count=0
-    for _ in range(20):
+    for _ in range(80):
         candidates=matching_devices(await objects(),adapter_path)
         active=[(path,props) for path,props in candidates
                 if get(props,"RSSI") is not None or get(props,"Connected",False)]
@@ -50,12 +58,28 @@ async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep):
             if not get(props,"Connected",False) and get(props,"RSSI") is not None:
                 return path,props
             busy_count+=1
-            if busy_count>=6:
+            if busy_count>=24:
                 raise RuntimeError("Liaison BLE occupée ou pas encore libérée. Réessaie après quelques secondes.")
         else:
             busy_count=0
-        await pause(1)
+        await pause(.25)
     raise TransientBLEError("Aucune annonce BLE des M90 reçue. Vérifie que les enceintes sont accessibles.")
+
+async def wait_for_gatt(objects,path,*,pause=asyncio.sleep,disconnected=lambda:None):
+    """Poll every 250 ms, preserving the original 28 s maximum deadline."""
+    for attempt in range(112):
+        if disconnected():
+            raise TransientBLEError(disconnected())
+        data=await objects()
+        props=data.get(path,{}).get(DEVICE,{})
+        service=[p for p,v in data.items() if p.startswith(path+"/") and get(v.get("org.bluez.GattService1",{}),"UUID")==SERVICE]
+        if service and get(props,"Connected",False) and get(props,"ServicesResolved",False):
+            chars={get(v[CHAR],"UUID"):(p,v[CHAR]) for p,v in data.items() if p.startswith(service[0]+"/") and CHAR in v}
+            if RX in chars and TX in chars:return chars
+        if attempt>=12 and not get(props,"Connected",False):
+            raise TransientBLEError("Connexion BLE interrompue.")
+        await pause(.25)
+    raise TransientBLEError("Service de commande M90 non accessible dans l’état actuel.")
 
 class Session:
     def __init__(self):
@@ -65,6 +89,9 @@ class Session:
         self.queue = asyncio.Queue()
         self.lock = None
         self.stage = "Initialisation"
+        self.disconnect_reason = None
+        self.last_send = None
+        self.notifying = False
     async def proxy(self,path,iface):
         return self.bus.get_proxy_object("org.bluez",path,await self.bus.introspect("org.bluez",path)).get_interface(iface)
     async def objects(self):
@@ -90,35 +117,36 @@ class Session:
             self.stage = "Détection BLE"
             await self.adapter.call_start_discovery(); self.scanning=True
             # Allow the adapter to receive an advertisement, avoiding a stale cache.
-            await asyncio.sleep(.5)
+            await asyncio.sleep(.15)
             path,info=await detect_candidate(self.objects,adapter_path)
             await self.adapter.call_stop_discovery(); self.scanning=False
             self.path=path
             self.device = await self.proxy(path,DEVICE)
+            if hasattr(self.device,"on_disconnected"):
+                self.device.on_disconnected(self.disconnected)
             # Recheck ownership after stopping discovery; never steal another client.
             if get((await self.objects()).get(path,{}).get(DEVICE,{}),"Connected",False):
                 raise TransientBLEError("Liaison BLE devenue occupée ; nouvelle tentative après attente.")
             self.stage = "Connexion BLE"
             await asyncio.wait_for(self.device.call_connect(),timeout=25); self.owned=True
             self.stage = "Découverte des services BLE"
-            for attempt in range(28):
-                data=await self.objects()
-                service=[p for p,v in data.items() if p.startswith(path+"/") and get(v.get("org.bluez.GattService1",{}),"UUID")==SERVICE]
-                props = data.get(path,{}).get(DEVICE,{})
-                if service and get(props,"Connected",False) and get(props,"ServicesResolved",False):
-                    chars={get(v[CHAR],"UUID"):(p,v[CHAR]) for p,v in data.items() if p.startswith(service[0]+"/") and CHAR in v}
-                    if RX in chars and TX in chars:break
-                if attempt >= 3 and not get(props,"Connected",False): raise TransientBLEError("Connexion BLE interrompue.")
-                await asyncio.sleep(1)
-            else: raise TransientBLEError("Service de commande M90 non accessible dans l’état actuel.")
-            self.rx=await self.proxy(chars[RX][0],CHAR)
-            self.tx=await self.proxy(chars[TX][0],CHAR)
-            self.props=await self.proxy(chars[RX][0],PROP)
+            chars=await wait_for_gatt(self.objects,path,disconnected=lambda:self.disconnect_reason)
+            # Build the RX and TX proxies concurrently; RX properties use the same
+            # introspection as the characteristic when available.
+            rx_path,tx_path=chars[RX][0],chars[TX][0]
+            async def char_object(p):
+                return self.bus.get_proxy_object("org.bluez",p,await self.bus.introspect("org.bluez",p))
+            rx_obj,tx_obj=await asyncio.gather(char_object(rx_path),char_object(tx_path))
+            self.rx=rx_obj.get_interface(CHAR)
+            self.tx=tx_obj.get_interface(CHAR)
+            self.props=rx_obj.get_interface(PROP)
             self.kind="command" if "write-without-response" in get(chars[TX][1],"Flags",[]) else "request"
             self.props.on_properties_changed(self.changed)
             self.stage = "Abonnement aux notifications"
-            await asyncio.sleep(.8)
+            if self.disconnect_reason:raise TransientBLEError(self.disconnect_reason)
+            # No fixed wait after ServicesResolved: the link may expire in <1 s.
             await asyncio.wait_for(self.rx.call_start_notify(),8)
+            self.notifying=True
             self.stage = "Identification du M90"
             name=await self.read("name")
             if name!="EDIFIER M90": raise RuntimeError("Le nom retourné ne correspond pas au M90 attendu.")
@@ -129,15 +157,21 @@ class Session:
             if transient(error):
                 raise TransientBLEError(f"{self.stage} : {error}") from error
             raise
+    def disconnected(self,reason,message):
+        legal={"org.bluez.Reason.Timeout":"Délai de connexion Bluetooth expiré",
+               "org.bluez.Reason.Remote":"Déconnexion par l’enceinte",
+               "org.bluez.Reason.Local":"Déconnexion locale"}
+        self.disconnect_reason=legal.get(reason,"Liaison Bluetooth interrompue")
+        self.queue.put_nowait(None)
     def changed(self,iface,changes,invalidated):
         if iface==CHAR and "Value" in changes:
             self.queue.put_nowait(bytes(changes["Value"].value))
     async def __aexit__(self,*_):
         try:
-            if self.rx:
+            if self.rx and self.notifying and not self.disconnect_reason:
                 try: await asyncio.wait_for(self.rx.call_stop_notify(),3)
                 except Exception: pass
-            if self.owned and self.device:
+            if self.owned and self.device and not self.disconnect_reason:
                 try:
                     await asyncio.wait_for(self.device.call_disconnect(),5)
                     # BlueZ can report the old Connected flag briefly after disconnect.
@@ -155,9 +189,16 @@ class Session:
             if self.bus:self.bus.disconnect()
             if self.lock:self.lock.close();self.lock=None
     async def send(self,data):
-        await asyncio.sleep(.12)
-        while not self.queue.empty(): self.queue.get_nowait()
+        if self.disconnect_reason:raise TransientBLEError(self.disconnect_reason)
+        # Preserve the minimum spacing between writes, but start the first
+        # identification request immediately after subscription.
+        if self.last_send is not None:
+            delay=.12-(asyncio.get_running_loop().time()-self.last_send)
+            if delay>0:await asyncio.sleep(delay)
+        if self.disconnect_reason:raise TransientBLEError(self.disconnect_reason)
+        while not self.queue.empty():self.queue.get_nowait()
         await asyncio.wait_for(self.tx.call_write_value(data,{"type":self.Variant("s",self.kind)}),5)
+        self.last_send=asyncio.get_running_loop().time()
     async def read(self,key):
         group,op=READS[key]
         await self.send(frame(op,group=group))
@@ -167,6 +208,7 @@ class Session:
             if left<=0:raise TimeoutError("Pas de réponse : "+key)
             try: packet=await asyncio.wait_for(self.queue.get(),left)
             except asyncio.TimeoutError: raise TimeoutError("Pas de réponse : "+key) from None
+            if packet is None:raise TransientBLEError(self.disconnect_reason or "Liaison BLE interrompue.")
             try: prefix,g,o,payload=decode(packet)
             except ProtocolError:continue
             if prefix==0xBB and (g,o)==(group,op):return parse(key,payload)
@@ -177,8 +219,14 @@ class Session:
             try:result[key]=await self.read(key)
             except (TimeoutError,ProtocolError):result[key]=None
         return result
-    async def prepare_change(self,key,value):
+    async def prepare_change(self,key,value,*,approved_floor=None):
         if self.firmware!=KNOWN_FIRMWARE:raise RuntimeError("Micrologiciel non validé ; lecture seule.")
+        if key=="volume":
+            current=await self.read("volume")
+            # Refuse a large increase based only on a stale GUI value.
+            if value-current>=12 and (type(approved_floor) is not int or
+                    not 0<=approved_floor<=50 or current<approved_floor):
+                raise VolumeConfirmationRequired(current,value)
         if key=="eq":
             if await self.read("profile")!=3:raise RuntimeError("Sélectionne le profil Custom avant d'ajuster l'égaliseur.")
             old=await self.read("eq")
@@ -186,7 +234,7 @@ class Session:
             if tuple(old[value[0]][:3])!=tuple(value[:3]):raise RuntimeError("Les fréquences ont changé : actualise les paramètres.")
         return setter(key,value)
 
-async def execute(key=None,value=None,*,session_factory=Session,pause=asyncio.sleep):
+async def execute(key=None,value=None,*,approved_floor=None,session_factory=Session,pause=asyncio.sleep):
     """Bounded reconnection. Once a setter is attempted, only query thereafter."""
     # Validate before opening a link. The session additionally checks firmware/EQ.
     if key is not None:
@@ -197,7 +245,16 @@ async def execute(key=None,value=None,*,session_factory=Session,pause=asyncio.sl
         try:
             async with session_factory() as session:
                 if key is not None and not attempted:
-                    payload=await session.prepare_change(key,value)
+                    try:
+                        if key=="volume":
+                            payload=await session.prepare_change(key,value,approved_floor=approved_floor)
+                        else:
+                            payload=await session.prepare_change(key,value)
+                    except VolumeConfirmationRequired as error:
+                        # No setter was attempted. Give the UI the freshly read level
+                        # so the next deliberate gesture can be confirmed accurately.
+                        return {"name":"EDIFIER M90","firmware":session.firmware,
+                                "volume":error.current,"_partial":True,"_notice":str(error)}
                     # Mark before the send: an ATT error may arrive after delivery.
                     attempted=True
                     try:
