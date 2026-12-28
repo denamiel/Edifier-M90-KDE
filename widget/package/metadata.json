@@ -1,0 +1,14 @@
+{
+  "KPlugin": {
+    "Id": "org.denamiel.edifierm90",
+    "Name": "Edifier M90 KDE",
+    "Description": "Télécommande locale configurable pour les enceintes M90",
+    "Icon": "io.github.denamiel.edifier-m90-kde",
+    "Category": "Multimedia",
+    "Version": "0.1.0",
+    "License": "MIT",
+    "Website": "https://github.com/denamiel/Edifier-M90-KDE"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
