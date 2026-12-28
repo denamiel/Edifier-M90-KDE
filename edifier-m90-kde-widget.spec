@@ -1,9 +1,9 @@
-%global commit de9b71bfce51525c7f33eb7f3a98d8fe64a16902
+%global commit 6c9840ac283e19862bf0778ef7ebab8e1f76923e
 %global appletid org.denamiel.edifierm90
 
 Name:           edifier-m90-kde-widget
 Version:        0.1.0
-Release:        0.1.rc1%{?dist}
+Release:        0.2.rc2%{?dist}
 Summary:        Plasmoïde natif configurable pour Edifier M90
 License:        MIT
 URL:            https://github.com/denamiel/Edifier-M90-KDE
@@ -20,6 +20,9 @@ BuildRequires:  plasma-desktop
 BuildRequires:  dbus-daemon
 BuildRequires:  xorg-x11-server-Xvfb
 BuildRequires:  xorg-x11-xauth
+BuildRequires:  mesa-dri-drivers
+BuildRequires:  libglvnd-glx
+BuildRequires:  python3-pillow
 Requires:       edifier-m90-kde >= 0.1.0-0.8.rc8
 Requires:       plasma-workspace >= 6
 Requires:       kf6-kirigami
@@ -28,7 +31,7 @@ Requires:       python3-dbus-next
 
 %description
 Composant graphique natif Plasma 6 configurable : bureau et panneau, style
-minimaliste ou détaillé, fond Plasma standard ou transparent. Tous les
+minimaliste ou détaillé, fond Plasma standard, transparent ou verre dépoli. Tous les
 réglages du M90, dont l'égaliseur, affichables indépendamment.
 Réutilise le moteur BLE du paquet edifier-m90-kde ; aucun appairage
 audio automatique et aucune répétition d'une écriture incertaine.
@@ -76,6 +79,8 @@ for form in planar horizontal; do
     grep -F 'EdifierWidget smoke: EQ confirmé' "widget-$form.log"
     ! grep -E 'Error loading QML file|is not a type|Cannot assign|ReferenceError|module .* is not installed|Binding loop' "widget-$form.log"
 done
+# Test du rendu réel OpenGL et du repli sans shaders (papier peint fictif).
+bash widget/tests/test_plasma_viewer_glass.sh
 
 %files
 %license LICENSE
@@ -84,5 +89,7 @@ done
 %{_datadir}/plasma/plasmoids/%{appletid}/
 
 %changelog
+* Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.2.rc2
+- Ajoute le verre dépoli réglable et son repli sûr pour Plasma 6.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.1.rc1
 - Premier plasmoïde natif configurable, application indépendante.
