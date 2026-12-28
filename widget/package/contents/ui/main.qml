@@ -10,7 +10,18 @@ import org.denamiel.edifierm90 1.0
 PlasmoidItem {
     id: root
     Plasmoid.icon: "io.github.denamiel.edifier-m90-kde"
-    Plasmoid.backgroundHints: PlasmaCore.Types.DefaultBackground | PlasmaCore.Types.ConfigurableBackground
+    readonly property int backgroundMode: Plasmoid.configuration.backgroundMode
+    readonly property Item wallpaperItem: {
+        if (Plasmoid.formFactor !== PlasmaCore.Types.Planar || !Plasmoid.containment)
+            return null
+        var item=Plasmoid.containment.wallpaperGraphicsObject
+        return item && typeof item.mapToItem==="function" ? item : null
+    }
+    readonly property bool glassReady: !!fullRepresentationItem && !!fullRepresentationItem.glassReady
+    Plasmoid.backgroundHints: backgroundMode===1 || glassReady
+        ? PlasmaCore.Types.NoBackground
+        : backgroundMode===2 ? PlasmaCore.Types.DefaultBackground
+        : PlasmaCore.Types.DefaultBackground | PlasmaCore.Types.ConfigurableBackground
     preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
     toolTipMainText: "Edifier M90 KDE"
     toolTipSubText: m90.message
@@ -37,7 +48,9 @@ PlasmoidItem {
                 let page = config.createObject(null)
                 if (page) {
                     page.cfg_showEq = true
-                    if (page.cfg_showEq) m90.reportSmoke("configuration chargée")
+                    page.cfg_backgroundMode = 2
+                    page.cfg_blurStrength = 55
+                    if (page.cfg_showEq && page.cfg_backgroundMode === 2 && page.cfg_blurStrength === 55) m90.reportSmoke("configuration chargée")
                     page.destroy()
                 }
             }
@@ -139,12 +152,29 @@ PlasmoidItem {
             onClicked: root.change(toggleRow.key, checked)
         }
     }
-    fullRepresentation: ColumnLayout {
+    fullRepresentation: Item {
+        id: cardWrapper
+        readonly property bool glassReady: glass.ready
+        readonly property int padding: glassReady ? Kirigami.Units.largeSpacing : 0
+        Layout.minimumWidth: Kirigami.Units.gridUnit * (root.detailed ? 17 : 10) + 2 * padding
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 6 + 2 * padding
+        Layout.preferredWidth: Kirigami.Units.gridUnit * (root.detailed ? 23 : 15) + 2 * padding
+        Layout.preferredHeight: Kirigami.Units.gridUnit * 15 + 2 * padding
+        implicitWidth: Layout.preferredWidth
+        implicitHeight: Layout.preferredHeight
+        FrostedBackground {
+            id: glass
+            anchors.fill: parent
+            wallpaper: root.wallpaperItem
+            requested: root.backgroundMode === 2 && Plasmoid.formFactor === PlasmaCore.Types.Planar
+            strength: Plasmoid.configuration.blurStrength / 100
+            tintColor: Qt.rgba(Kirigami.Theme.backgroundColor.r, Kirigami.Theme.backgroundColor.g, Kirigami.Theme.backgroundColor.b, 0.55)
+            onReadyChanged: if (m90.demo && ready) m90.reportSmoke("verre dépoli actif")
+        }
+        ColumnLayout {
         id: view
-        Layout.minimumWidth: Kirigami.Units.gridUnit * (root.detailed ? 17 : 10)
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 6
-        Layout.preferredWidth: Kirigami.Units.gridUnit * (root.detailed ? 23 : 15)
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 15
+        anchors.fill: parent
+        anchors.margins: cardWrapper.padding
         spacing: Kirigami.Units.smallSpacing
         Component.onCompleted: m90.reportSmoke("controls")
         RowLayout {
@@ -236,6 +266,7 @@ PlasmoidItem {
             opacity: 0.8
             wrapMode: Text.Wrap
             font.pointSize: Kirigami.Theme.smallFont.pointSize
+        }
         }
     }
 }
