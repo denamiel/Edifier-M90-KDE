@@ -1,7 +1,7 @@
-%global commit ba89b9f56fd92ed2c142b1b55f218a1b87cb4de1
+%global commit 3b07ee8186b25fc5a868782341b131ee2a769a4e
 Name:           edifier-m90-kde
 Version:        0.1.0
-Release:        0.3.rc3%{?dist}
+Release:        0.4.rc4%{?dist}
 Summary:        Télécommande Bluetooth locale des enceintes Edifier M90
 License:        MIT
 URL:            https://github.com/denamiel/Edifier-M90-KDE
