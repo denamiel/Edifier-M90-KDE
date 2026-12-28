@@ -15,6 +15,22 @@ Lancer **Edifier M90 KDE** depuis le menu des applications KDE. Les futures mise
 
 La [construction Fedora 45 nº 11604918](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/build/11604918/) a réussi les 57 tests (50 du moteur BLE et sept d'interaction Qt), ainsi que le test graphique de démarrage en simulation. Le paquet est présent dans les métadonnées du dépôt. Les changements de réglage sur le matériel réel restent à valider.
 
+## Widget Plasma 6 (optionnel)
+
+Le widget 0.1.0-rc.1 est disponible sur Fedora 45 x86_64 dans le même dépôt COPR. Il fonctionne aussi lorsque la fenêtre de l'application principale est fermée ; le moteur de la RC8 reste inchangé.
+
+```bash
+sudo dnf install --refresh edifier-m90-kde-widget
+```
+
+Dans Plasma, ouvrir **Ajouter des composants graphiques**, rechercher **Edifier M90 KDE**, puis l'ajouter au bureau ou à un panneau. Dans ce dernier, cliquer sur l'icône pour ouvrir les commandes.
+
+Dans **Configurer Edifier M90 KDE > Présentation et commandes**, choisir le style détaillé (libellés) ou minimaliste (icônes) et activer individuellement le titre, le volume, la source, le profil sonore, le caisson, le multipoint, l'économie d'énergie, le signal de connexion, l'arrêt programmé et l'égaliseur à neuf bandes. Sur le bureau, le fond peut être supprimé par le contrôle Plasma natif en mode édition. Le profil Custom est nécessaire pour modifier les bandes EQ.
+
+La lecture est déclenchée au chargement sur le bureau, à l'ouverture du panneau si nécessaire, ou par Actualiser. Aucune commande automatique ; le moteur libère sa connexion après six secondes d'inactivité. Éviter les commandes simultanées depuis ConneX, l'application principale et plusieurs instances du widget. Les hausses de volume importantes demandent confirmation et une lecture fraîche ; aucune écriture incertaine n'est répétée.
+
+La [construction nº 11605038](https://copr.fedorainfracloud.org/coprs/pdenams/Edifier-M90-KDE/build/11605038/) a réussi les 57 tests de l'application, les cinq tests du pont Python, le test C++ du plugin et les deux tests d'intégration dans Plasma (bureau et panneau, configuration, modification simulée du profil et de l'EQ). Le RPM `edifier-m90-kde-widget-0.1.0-0.1.rc1.fc45.x86_64` est présent dans les métadonnées et téléchargeable. Les commandes sur le matériel réel restent à valider pour le widget.
+
 ## Utilisation
 Allumer les enceintes et fermer l'application EDIFIER ConneX si elle tient la liaison BLE. La RC4 lit automatiquement les réglages au démarrage ; le bouton Actualiser permet de relancer une lecture. Les commandes restent grisées tant que les valeurs ne sont pas confirmées. La sortie caisson conserve les trois niveaux documentés, sans émulation de réglages intermédiaires. La connexion de réglage ne choisit pas de sortie audio et ne crée pas d'appairage. Les listes et interrupteurs réagissent immédiatement à une action de l'utilisateur. Les curseurs de volume et d'égaliseur transmettent un réglage seulement après le relâchement ou 300 ms de pause au clavier/à la molette. Une confirmation protège les augmentations soudaines de volume (12 pas ou plus). Le moteur relit le volume immédiatement avant l'envoi ; si le volume réel est inférieur à celui approuvé et que l'augmentation devient importante, la commande est bloquée et la valeur réelle affichée. L'interface attend le résultat de la lecture ciblée après toute commande, et tente de relire la source audio ; les autres réglages restent ceux de leurs lectures précédentes. Actualiser permet une lecture complète. En cas d'échec BLE, l'application effectue au plus trois tentatives de connexion ou de lecture. Une écriture n'est jamais répétée automatiquement ; en cas d'erreur ATT, seule une lecture de contrôle est effectuée après reconnexion. Si elle ne confirme pas le réglage, l'application indique l'état réel relu ou conserve les commandes grisées jusqu'à une nouvelle lecture.
 Le mode Custom autorise les corrections individuelles de l'égaliseur ; la fréquence lue est préservée. La liaison BLE identifiée et établie par l’application peut être réutilisée pendant 15 secondes après une opération réussie. Elle est libérée automatiquement à l’expiration de ce délai, en cas d’erreur ou à la fermeture de l’application. Aucun sondage ni envoi de commande en arrière-plan. Une seule opération simultanée. Appareil éteint/injoignable : aucun réglage affiché comme confirmé.
