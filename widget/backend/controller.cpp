@@ -81,6 +81,9 @@ public:
     Q_INVOKABLE void refreshIfStale() {
         if (!valid || QDateTime::currentMSecsSinceEpoch() - stamp > 30000) refresh();
     }
+    Q_INVOKABLE void changeEq(int index, int hi, int lo, int gain) {
+        change(QStringLiteral("eq"), QVariantList{index, hi, lo, gain});
+    }
     Q_INVOKABLE void change(const QString &key, const QVariant &value, int approvedFloor = -1) {
         if (!available() || active || !values.contains(key) || values.value(key).isNull()) return;
         if (!QStringList{"volume","source","profile","sub","multipoint","power_save","tone","timer","eq"}.contains(key)) return;

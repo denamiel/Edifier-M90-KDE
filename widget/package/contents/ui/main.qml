@@ -50,7 +50,7 @@ PlasmoidItem {
             smokeTimer.start()
         }
     }
-    onExpandedChanged: if (expanded) m90.refreshIfStale()
+    onExpandedChanged: if (root.expanded) m90.refreshIfStale()
     Timer {
         id: smokeTimer; interval: 500; repeat: true
         property int stage: 0
@@ -67,9 +67,11 @@ PlasmoidItem {
             } else if (stage === 1 && !m90.busy && m90.state.profile === 3 && root.has("eq")) {
                 m90.reportSmoke("profil et EQ relus")
                 let record = m90.state.eq[0]
-                m90.change("eq", [record[0], record[1], record[2], 8]); stage = 2
+                m90.changeEq(record[0], record[1], record[2], 8); stage = 2
             } else if (stage === 2 && !m90.busy && m90.state.eq[0][3] === 8) {
                 m90.reportSmoke("EQ confirmé"); stop()
+            } else if (stage === 2 && !m90.busy) {
+                m90.reportSmoke("EQ non confirmé : " + m90.message); stop()
             }
         }
     }
@@ -81,19 +83,25 @@ PlasmoidItem {
         onClicked: root.expanded = !root.expanded
         Kirigami.Icon { anchors.fill: parent; source: Plasmoid.icon }
     }
-    component SettingLabel: RowLayout {
+    component SettingLabel: Item {
+        id: settingLabel
         property string label
         property string symbol
         implicitWidth: root.detailed ? Kirigami.Units.gridUnit * 8 : Kirigami.Units.iconSizes.smallMedium
-        Kirigami.Icon {
-            source: parent.symbol
-            Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
-            Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+        implicitHeight: labels.implicitHeight
+        RowLayout {
+            id: labels
+            anchors.fill: parent
+            Kirigami.Icon {
+                source: settingLabel.symbol
+                Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+            }
+            PC.Label { visible: root.detailed; text: settingLabel.label; Layout.fillWidth: true; elide: Text.ElideRight }
         }
-        PC.Label { visible: root.detailed; text: parent.label; Layout.fillWidth: true; elide: Text.ElideRight }
-        QQC2.ToolTip.visible: labelMouse.containsMouse
+        QQC2.ToolTip.visible: labelHover.hovered
         QQC2.ToolTip.text: label
-        MouseArea { id: labelMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+        HoverHandler { id: labelHover }
     }
     component ChoiceRow: RowLayout {
         id: choiceRow
@@ -105,6 +113,7 @@ PlasmoidItem {
         Layout.fillWidth: true
         SettingLabel { label: choiceRow.label; symbol: choiceRow.symbol }
         PC.ComboBox {
+            implicitWidth: Kirigami.Units.gridUnit * 7
             Layout.fillWidth: true
             model: choiceRow.choices
             currentIndex: root.has(choiceRow.key) ? choiceRow.codes.indexOf(m90.state[choiceRow.key]) : -1
@@ -209,7 +218,7 @@ PlasmoidItem {
                                 onPressedChanged: if (!pressed && enabled) eqDelay.restart(); else eqDelay.stop()
                                 Timer { id: eqDelay; interval: 300; onTriggered: {
                                     if (!gain.pressed && gain.visible && gain.enabled && band.record && band.record[3] !== Math.round(gain.value)+6) {
-                                        m90.change("eq", [band.record[0], band.record[1], band.record[2], Math.round(gain.value)+6])
+                                        m90.changeEq(band.record[0], band.record[1], band.record[2], Math.round(gain.value)+6)
                                     }
                                 } }
                                 Connections { target: m90; function onChanged() { eqDelay.stop(); if (!gain.pressed && band.record) gain.value = band.record[3] - 6 } }

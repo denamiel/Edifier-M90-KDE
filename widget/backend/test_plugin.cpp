@@ -28,7 +28,7 @@ int main(int argc,char **argv) {
             QMetaObject::invokeMethod(o.get(),"change",Q_ARG(QString,"profile"),Q_ARG(QVariant,QVariant(3)),Q_ARG(int,-1));
             stage=1;
         } else if(stage==1 && state.value("profile").toInt()==3 && state.value("volume").toInt()==12) {
-            QMetaObject::invokeMethod(o.get(),"change",Q_ARG(QString,"eq"),Q_ARG(QVariant,QVariant(QVariantList{0,0,62,8})),Q_ARG(int,-1)); stage=2;
+            QMetaObject::invokeMethod(o.get(),"changeEq",Q_ARG(int,0),Q_ARG(int,0),Q_ARG(int,62),Q_ARG(int,8)); stage=2;
         } else if(stage==2 && state.value("eq").toList()[0].toList()[3].toInt()==8) {
             qInfo()<<"Plugin QML : lecture, protection volume, profil et EQ simulés confirmés"; app.exit(0);
         } else app.exit(5);
