@@ -24,7 +24,7 @@ class Link:
             raise TransientBLEError("ATT error: 0x0e")
     async def snapshot(self,keys=None):
         self.d.reads.append(keys)
-        return {"name":"EDIFIER M90","firmware":"2.5.1","sub":self.d.state}
+        return {"name":"EDIFIER M90","firmware":"2.5.1","sub":self.d.state,"source":4}
 async def no_wait(_):pass
 class ReconnectTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_retry(self):
@@ -54,7 +54,7 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
     async def test_readback_only_changed_field(self):
         d=Device()
         r=await execute("sub",2,session_factory=d,pause=no_wait)
-        self.assertEqual(d.reads,[("sub",)])
+        self.assertEqual(d.reads,[("sub","source")])
         self.assertTrue(r["_partial"])
         self.assertEqual(r["sub"],2)
     async def test_refresh_is_full_read(self):
@@ -64,7 +64,7 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("_partial",r)
     def test_source_and_profile_related_fields(self):
         self.assertEqual(readback_fields("source"),("source","volume","profile","eq"))
-        self.assertEqual(readback_fields("profile"),("profile","eq"))
+        self.assertEqual(readback_fields("profile"),("profile","source","eq"))
     async def test_no_write_when_read_only(self):
         d=Device()
         async def reject(*_):raise RuntimeError("Micrologiciel non validé")
