@@ -24,9 +24,43 @@ def transient(error):
 def get(obj,key,default=None):
     return obj[key].value if key in obj else default
 
+def readback_fields(key):
+    """Only newly affected values are queried after a setting change."""
+    return {"source":("source","volume","profile","eq"),
+            "profile":("profile","eq")}.get(key,(key,))
+
+def matching_devices(data,adapter_path):
+    return [(path,props) for path,obj in data.items()
+            if path.startswith(adapter_path+"/") and (props:=obj.get(DEVICE,{}))
+            and get(props,"Name","").upper()=="EDIFIER BLE"
+            and SEARCH in get(props,"UUIDs",[])]
+
+async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep):
+    """Never use a cached device without a present advertising RSSI.
+    Wait for a busy link to be released, without disconnecting another client."""
+    busy_count=0
+    for _ in range(20):
+        candidates=matching_devices(await objects(),adapter_path)
+        active=[(path,props) for path,props in candidates
+                if get(props,"RSSI") is not None or get(props,"Connected",False)]
+        if len(active)>1:
+            raise RuntimeError("Plusieurs appareils Edifier détectés ; aucun réglage envoyé.")
+        if active:
+            path,props=active[0]
+            if not get(props,"Connected",False) and get(props,"RSSI") is not None:
+                return path,props
+            busy_count+=1
+            if busy_count>=6:
+                raise RuntimeError("Liaison BLE occupée ou pas encore libérée. Réessaie après quelques secondes.")
+        else:
+            busy_count=0
+        await pause(1)
+    raise TransientBLEError("Aucune annonce BLE des M90 reçue. Vérifie que les enceintes sont accessibles.")
+
 class Session:
     def __init__(self):
         self.bus = self.adapter = self.device = self.rx = None
+        self.path = None
         self.scanning = self.owned = False
         self.queue = asyncio.Queue()
         self.lock = None
@@ -49,21 +83,21 @@ class Session:
             self.om = await self.proxy("/","org.freedesktop.DBus.ObjectManager")
             adapters = [(p,v[ADAPTER]) for p,v in (await self.objects()).items() if ADAPTER in v and get(v[ADAPTER],"Powered",False)]
             if len(adapters)!=1: raise RuntimeError("Un seul adaptateur Bluetooth actif est nécessaire.")
-            self.adapter = await self.proxy(adapters[0][0],ADAPTER)
-            await self.adapter.call_set_discovery_filter({"Transport":Variant("s","le"),"UUIDs":Variant("as",[SEARCH])})
+            adapter_path=adapters[0][0]
+            self.adapter = await self.proxy(adapter_path,ADAPTER)
+            await self.adapter.call_set_discovery_filter({"Transport":Variant("s","le"),
+                "UUIDs":Variant("as",[SEARCH]),"DuplicateData":Variant("b",True)})
             self.stage = "Détection BLE"
             await self.adapter.call_start_discovery(); self.scanning=True
-            await asyncio.sleep(2)
-            for _ in range(20):
-                candidates=[(p,props) for p,v in (await self.objects()).items() if (props:=v.get(DEVICE,{})) and get(props,"Name","").upper()=="EDIFIER BLE" and SEARCH in get(props,"UUIDs",[])]
-                if candidates: break
-                await asyncio.sleep(1)
+            # Allow the adapter to receive an advertisement, avoiding a stale cache.
+            await asyncio.sleep(.5)
+            path,info=await detect_candidate(self.objects,adapter_path)
             await self.adapter.call_stop_discovery(); self.scanning=False
-            if not candidates: raise TransientBLEError("Aucune enceinte détectée ; vérifie qu’elle est allumée.")
-            if len(candidates)!=1: raise RuntimeError("Plusieurs appareils Edifier détectés ; aucun réglage envoyé.")
-            path, info = candidates[0]
+            self.path=path
             self.device = await self.proxy(path,DEVICE)
-            if get(info,"Connected",False): raise RuntimeError("Liaison BLE déjà utilisée par une autre application.")
+            # Recheck ownership after stopping discovery; never steal another client.
+            if get((await self.objects()).get(path,{}).get(DEVICE,{}),"Connected",False):
+                raise TransientBLEError("Liaison BLE devenue occupée ; nouvelle tentative après attente.")
             self.stage = "Connexion BLE"
             await asyncio.wait_for(self.device.call_connect(),timeout=25); self.owned=True
             self.stage = "Découverte des services BLE"
@@ -104,7 +138,15 @@ class Session:
                 try: await asyncio.wait_for(self.rx.call_stop_notify(),3)
                 except Exception: pass
             if self.owned and self.device:
-                try: await asyncio.wait_for(self.device.call_disconnect(),5)
+                try:
+                    await asyncio.wait_for(self.device.call_disconnect(),5)
+                    # BlueZ can report the old Connected flag briefly after disconnect.
+                    # Hold the operation lock until the link is released (bounded).
+                    if self.path:
+                        for _ in range(8):
+                            props=(await self.objects()).get(self.path,{}).get(DEVICE,{})
+                            if not get(props,"Connected",False):break
+                            await asyncio.sleep(.35)
                 except Exception: pass
             if self.scanning and self.adapter:
                 try: await asyncio.wait_for(self.adapter.call_stop_discovery(),3)
@@ -128,9 +170,9 @@ class Session:
             try: prefix,g,o,payload=decode(packet)
             except ProtocolError:continue
             if prefix==0xBB and (g,o)==(group,op):return parse(key,payload)
-    async def snapshot(self):
+    async def snapshot(self,keys=None):
         result={"name":"EDIFIER M90","firmware":self.firmware}
-        for key in READS:
+        for key in READS if keys is None else keys:
             if key in result:continue
             try:result[key]=await self.read(key)
             except (TimeoutError,ProtocolError):result[key]=None
@@ -167,7 +209,8 @@ async def execute(key=None,value=None,*,session_factory=Session,pause=asyncio.sl
                         errors.append("Écriture : "+str(error))
                         # Leave this session and reconnect only to read state.
                         raise TransientBLEError(errors[-1]) from error
-                result=await session.snapshot()
+                result=await session.snapshot(readback_fields(key) if attempted else None)
+                if attempted:result["_partial"]=True
                 if not any(result.get(field) is not None for field in ("source","volume","profile","sub","eq","tone","power_save","timer","multipoint")):
                     raise TransientBLEError("Aucun réglage relu.")
                 if attempted:
@@ -184,6 +227,8 @@ async def execute(key=None,value=None,*,session_factory=Session,pause=asyncio.sl
                 return result
         except Exception as error:
             if not transient(error):
+                if attempted:
+                    raise RuntimeError("Commande non confirmée (aucune répétition automatique) : "+str(error)) from error
                 raise
             errors.append(str(error))
             if attempt < 2:
