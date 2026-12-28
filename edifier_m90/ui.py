@@ -24,12 +24,13 @@ class Window(QMainWindow):
     def __init__(self,demo=False):
         super().__init__();self.backend=Demo().execute if demo else execute
         self.demo=demo;self.worker=None;self.state={};self.controls={};self.eq_controls=[];self.slider_timers=[]
+        self.initial_read_started=False;self.initial_read_queued=False
         self.setWindowTitle("Edifier M90 KDE"+(" — simulation" if demo else ""))
         self.resize(550,420)
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root)
         header=QHBoxLayout();title=QLabel("Edifier M90");font=title.font();font.setPointSize(font.pointSize()+7);font.setBold(True);title.setFont(font)
         header.addWidget(title);header.addStretch();self.refresh=QPushButton("Actualiser");self.refresh.setIcon(QIcon.fromTheme("view-refresh"));self.refresh.clicked.connect(lambda:self.start());header.addWidget(self.refresh);layout.addLayout(header)
-        self.status=QLabel("Lecture à la demande ; aucune commande au démarrage.");self.status.setWordWrap(True);layout.addWidget(self.status)
+        self.status=QLabel("Lecture automatique des réglages…");self.status.setWordWrap(True);layout.addWidget(self.status)
         tabs=QTabWidget();layout.addWidget(tabs)
         general=QWidget();form=QFormLayout(general)
         self.add_row(form,"source","Entrée audio",self.combobox(SOURCES))
@@ -38,6 +39,7 @@ class Window(QMainWindow):
         self.add_row(form,"volume","Volume interne",box,self.volume)
         self.add_row(form,"profile","Profil sonore",self.combobox(PROFILES))
         self.add_row(form,"sub","Sortie caisson",self.combobox(SUB))
+        self.controls["sub"].setToolTip("Le M90 expose trois niveaux de sortie caisson : faible, moyen et élevé.")
         for key,label in (("multipoint","Multipoint"),("power_save","Économie d'énergie"),("tone","Signal de connexion")):
             self.add_row(form,key,label,QCheckBox("Activé"))
         self.add_row(form,"timer","Arrêt programmé",self.combobox({0:"Désactivé",15:"15 minutes"}))
@@ -55,6 +57,7 @@ class Window(QMainWindow):
     def combobox(self,values):
         x=QComboBox()
         for v,label in values.items():x.addItem(label,v)
+        x.setPlaceholderText("Non lu");x.setCurrentIndex(-1)
         return x
     def add_row(self,form,key,label,widget,control=None):
         c=control or widget
@@ -107,8 +110,18 @@ class Window(QMainWindow):
         if self.worker:
             self.worker.deleteLater();self.worker=None
         self.configure()
+    def showEvent(self,event):
+        super().showEvent(event)
+        if not self.initial_read_started and not self.initial_read_queued:
+            self.initial_read_queued=True
+            QTimer.singleShot(0,self.initial_read)
+    def initial_read(self):
+        self.initial_read_queued=False
+        if self.isVisible() and not self.initial_read_started:
+            self.start()
     def start(self,key=None,value=None):
         if self.worker is not None:return
+        self.initial_read_started=True
         self.cancel_pending()
         self.status.setText("Lecture Bluetooth en cours…" if key is None else "Application et vérification du réglage…")
         self.worker=Worker(self.backend,key,value);self.worker.result.connect(self.show_state);self.worker.failure.connect(self.failure);self.worker.finished.connect(self.finished);self.worker.start();self.configure()
@@ -149,6 +162,6 @@ def main():
             if w.worker is not None:QTimer.singleShot(100,finished);return
             valid = w.state.get("source")==2 and w.volume.value()==12 and w.controls["profile"].currentData()==0
             app.exit(0 if valid else 1)
-        w.start();QTimer.singleShot(100,finished)
+        QTimer.singleShot(100,finished)
     return app.exec()
 if __name__=="__main__":sys.exit(main())
