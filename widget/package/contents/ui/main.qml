@@ -51,6 +51,13 @@ PlasmoidItem {
                     page.cfg_backgroundMode = 2
                     page.cfg_blurStrength = 55
                     if (page.cfg_showEq && page.cfg_backgroundMode === 2 && page.cfg_blurStrength === 55) m90.reportSmoke("configuration chargée")
+                    const current55 = page.blurPercentageText === "55\u00a0%"
+                    page.cfg_blurStrength = 0
+                    const current0 = page.blurPercentageText === "0\u00a0%"
+                    page.cfg_blurStrength = 100
+                    const current100 = page.blurPercentageText === "100\u00a0%"
+                    if (current55 && current0 && current100)
+                        m90.reportSmoke("pourcentage du flou confirmé 0 55 100")
                     page.destroy()
                 }
             }
