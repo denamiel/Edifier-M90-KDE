@@ -1,6 +1,6 @@
 # Edifier M90 KDE
 
-Télécommande indépendante, locale et non affiliée à Edifier. Préversion 0.1.0-rc.6, destinée à Fedora KDE Plasma 6 (Wayland) et à l'enceinte M90. Qt 6/PySide6, BlueZ D-Bus, aucun compte, aucun service en ligne.
+Télécommande indépendante, locale et non affiliée à Edifier. Préversion 0.1.0-rc.7, destinée à Fedora KDE Plasma 6 (Wayland) et à l'enceinte M90. Qt 6/PySide6, BlueZ D-Bus, aucun compte, aucun service en ligne.
 
 ## Installation sur Fedora 45 (x86_64)
 
@@ -17,8 +17,12 @@ La [construction Fedora 45 nº 11604802](https://copr.fedorainfracloud.org/coprs
 
 ## Utilisation
 Allumer les enceintes et fermer l'application EDIFIER ConneX si elle tient la liaison BLE. La RC4 lit automatiquement les réglages au démarrage ; le bouton Actualiser permet de relancer une lecture. Les commandes restent grisées tant que les valeurs ne sont pas confirmées. La sortie caisson conserve les trois niveaux documentés, sans émulation de réglages intermédiaires. La connexion de réglage ne choisit pas de sortie audio et ne crée pas d'appairage. Les listes et interrupteurs réagissent immédiatement à une action de l'utilisateur. Les curseurs de volume et d'égaliseur transmettent un réglage seulement après le relâchement ou 300 ms de pause au clavier/à la molette. Une confirmation protège les augmentations soudaines de volume (12 pas ou plus). Le moteur relit le volume immédiatement avant l'envoi ; si le volume réel est inférieur à celui approuvé et que l'augmentation devient importante, la commande est bloquée et la valeur réelle affichée. L'interface attend le résultat de la lecture ciblée après toute commande ; les autres réglages restent ceux de leurs lectures précédentes. Actualiser permet une lecture complète. En cas d'échec BLE, l'application effectue au plus trois tentatives de connexion ou de lecture. Une écriture n'est jamais répétée automatiquement ; en cas d'erreur ATT, seule une lecture de contrôle est effectuée après reconnexion. Si elle ne confirme pas le réglage, l'application indique l'état réel relu ou conserve les commandes grisées jusqu'à une nouvelle lecture.
-Le mode Custom autorise les corrections individuelles de l'égaliseur ; la fréquence lue est préservée. La liaison BLE est fermée après chaque opération. Une seule opération simultanée. Appareil éteint/injoignable : aucun réglage affiché comme confirmé.
+Le mode Custom autorise les corrections individuelles de l'égaliseur ; la fréquence lue est préservée. La liaison BLE identifiée et établie par l’application peut être réutilisée pendant 15 secondes après une opération réussie. Elle est libérée automatiquement à l’expiration de ce délai, en cas d’erreur ou à la fermeture de l’application. Aucun sondage ni envoi de commande en arrière-plan. Une seule opération simultanée. Appareil éteint/injoignable : aucun réglage affiché comme confirmé.
 Aucune mise à jour de firmware, aucun reset, aucune commande de lecture audio, aucun arrêt forcé. Seul le firmware 2.5.1 permet les écritures ; les autres restent en lecture seule. La mise sous tension depuis la veille n'est pas implémentée.
+
+## RC7 : réutilisation courte de la connexion BLE et détection de secours
+
+Une liaison locale confirmée est conservée au plus 15 secondes d’inactivité, afin d’éviter la découverte et la reconnexion pour deux réglages successifs. Le moteur vérifie l’état BlueZ avant de réutiliser sa propre connexion. Il libère la liaison à la fermeture, à l’expiration ou en cas d’échec ; aucune écriture incertaine n’est répétée. En l’absence d’annonce après 8 secondes de scan filtré, une découverte LE générale de 12 secondes sert de secours, en gardant la vérification stricte du candidat M90. Dix tests simulés supplémentaires vérifient ces comportements. La stabilité sur les enceintes réelles reste à confirmer.
 
 ## RC6 : connexion GATT plus réactive et sécurité du volume
 
