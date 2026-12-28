@@ -1,9 +1,9 @@
-%global commit b822c55c67cd618938e5f5cf911713d86fbe0f53
+%global commit d1f7540173933fe01f0f974a6e23dc0ba09efb24
 %global appletid org.denamiel.edifierm90
 
 Name:           edifier-m90-kde-widget
 Version:        0.1.0
-Release:        0.3.rc3%{?dist}
+Release:        0.4.rc4%{?dist}
 Summary:        Plasmoïde natif configurable pour Edifier M90
 License:        MIT
 URL:            https://github.com/denamiel/Edifier-M90-KDE
@@ -75,6 +75,7 @@ for form in planar horizontal; do
     grep -F 'EdifierWidget smoke: root' "widget-$form.log"
     grep -F 'EdifierWidget smoke: controls' "widget-$form.log"
     grep -F 'EdifierWidget smoke: configuration chargée' "widget-$form.log"
+    grep -F 'EdifierWidget smoke: pourcentage du flou confirmé 0 55 100' "widget-$form.log"
     grep -F 'EdifierWidget smoke: configuration appliquée' "widget-$form.log"
     grep -F 'EdifierWidget smoke: EQ confirmé' "widget-$form.log"
     ! grep -E 'Error loading QML file|is not a type|Cannot assign|ReferenceError|module .* is not installed|Binding loop' "widget-$form.log"
@@ -89,6 +90,8 @@ bash widget/tests/test_plasma_viewer_glass.sh
 %{_datadir}/plasma/plasmoids/%{appletid}/
 
 %changelog
+* Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.4.rc4
+- Affiche en direct le pourcentage du flou dans la configuration.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.3.rc3
 - Déplace l’état de lecture dans l’infobulle Actualiser et réduit la hauteur minimale.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.2.rc2
