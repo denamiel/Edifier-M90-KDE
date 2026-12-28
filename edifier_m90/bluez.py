@@ -3,6 +3,7 @@ import asyncio
 import fcntl
 import os
 import threading
+import stat
 from contextlib import asynccontextmanager
 from pathlib import Path
 from .protocol import READS, decode, frame, parse, setter, matches, ProtocolError
@@ -16,6 +17,82 @@ ADAPTER = "org.bluez.Adapter1"
 PROP = "org.freedesktop.DBus.Properties"
 CHAR = "org.bluez.GattCharacteristic1"
 KNOWN_FIRMWARE = "2.5.1"
+LINK_LOCK = "edifier-m90-kde.lock"  # compatible with previous releases
+OPERATION_LOCK = "edifier-m90-kde-operation.lock"
+LOCK_TIMEOUT = 30
+IDLE_CONTENTION_INTERVAL = .15
+
+class CoordinationTimeout(RuntimeError):
+    """A cooperating client has not released its lock before the deadline."""
+
+class LocalLease:
+    """Same-user Linux flock, never unlinked and never blocking the event loop.
+
+    Separate opens are intentional: two pools in a single process also contend.
+    Kernel release on exit (including SIGKILL) needs no unsafe stale-PID deletion.
+    Only the regular, private lock file in the user's runtime directory is used.
+    """
+    def __init__(self, name):
+        self.name = name
+        self.fd = None
+
+    def _open(self):
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / self.name
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+                raise RuntimeError("Fichier de coordination Bluetooth non sûr.")
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    async def acquire(self, timeout=LOCK_TIMEOUT):
+        if self.fd is not None:
+            raise RuntimeError("Verrou déjà acquis.")
+        fd = self._open()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        raise CoordinationTimeout("Une autre opération Bluetooth est toujours en cours ; réessaie.")
+                    await asyncio.sleep(min(.05, remaining))
+                else:
+                    self.fd = fd
+                    return
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def held_by_other(self):
+        fd = self._open()
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+        finally:
+            os.close(fd)
+
+    def release(self):
+        fd, self.fd = self.fd, None
+        if fd is not None:
+            os.close(fd)
+
+    async def __aenter__(self):
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, *_):
+        self.release()
+
 
 class TransientBLEError(RuntimeError):
     """Retry a read or a connection, never an uncertain mutation."""
@@ -106,11 +183,9 @@ class Session:
         from dbus_next.aio import MessageBus
         self.Variant = Variant
         try:
-            run = Path(os.environ["XDG_RUNTIME_DIR"])
-            fd=os.open(run/"edifier-m90-kde.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
-            self.lock=os.fdopen(fd,"w")
-            try: fcntl.flock(self.lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            except BlockingIOError: raise RuntimeError("Une autre opération est en cours.")
+            self.stage = "Attente de la liaison locale"
+            self.lock = LocalLease(LINK_LOCK)
+            await self.lock.acquire()
             self.bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
             self.om = await self.proxy("/","org.freedesktop.DBus.ObjectManager")
             adapters = [(p,v[ADAPTER]) for p,v in (await self.objects()).items() if ADAPTER in v and get(v[ADAPTER],"Powered",False)]
@@ -204,8 +279,11 @@ class Session:
                 try: await asyncio.wait_for(self.adapter.call_stop_discovery(),3)
                 except Exception: pass
         finally:
-            if self.bus:self.bus.disconnect()
-            if self.lock:self.lock.close();self.lock=None
+            # Even a D-Bus teardown failure must never leak the kernel lease.
+            try:
+                if self.bus:self.bus.disconnect()
+            finally:
+                if self.lock:self.lock.release();self.lock=None
     async def reusable(self):
         if not self.owned or not self.path or self.disconnect_reason:return False
         props=(await self.objects()).get(self.path,{}).get(DEVICE,{})
@@ -272,6 +350,24 @@ class Session:
         return setter(key,value)
 
 async def execute(key=None,value=None,*,approved_floor=None,session_factory=Session,pause=asyncio.sleep):
+    """Public request entry point; retain compatibility with older widget helpers."""
+    # The previously distributed widget called execute(..., pool.acquire).
+    # Route that real pool through the same request-level coordination, even
+    # if only the main application package has been upgraded.
+    pool=getattr(session_factory,"__self__",None)
+    if isinstance(pool,SessionPool) and pool.factory is Session and session_factory==pool.acquire:
+        return await pool.execute(key,value,approved_floor=approved_floor,pause=pause)
+    if session_factory is Session:
+        pool=SessionPool(idle_seconds=0)
+        try:
+            return await pool.execute(key,value,approved_floor=approved_floor,pause=pause)
+        finally:
+            await pool.close()
+    # Injected session factories are used by the isolated protocol tests.
+    return await _execute_request(key,value,approved_floor=approved_floor,
+                                  session_factory=session_factory,pause=pause)
+
+async def _execute_request(key=None,value=None,*,approved_floor=None,session_factory=Session,pause=asyncio.sleep):
     """Bounded reconnection. Once a setter is attempted, only query thereafter."""
     # Validate before opening a link. The session additionally checks firmware/EQ.
     if key is not None:
@@ -346,13 +442,17 @@ class SessionPool:
     No periodic commands, no reconnection in the background, no external link adoption.
     All methods run in one asyncio loop; a gate serializes operations and idle cleanup.
     """
-    def __init__(self,session_factory=Session,idle_seconds=15):
+    def __init__(self,session_factory=Session,idle_seconds=15,*,operation_timeout=LOCK_TIMEOUT):
         self.factory=session_factory
         self.idle_seconds=idle_seconds
         self.session=None
         self.gate=asyncio.Lock()
         self.idle_handle=None
         self.closed=False
+        self.operation_gate=asyncio.Lock()
+        self.operation_active=False
+        self.coordination_enabled=False
+        self.operation_timeout=operation_timeout
     def _cancel_idle(self):
         if self.idle_handle is not None:
             self.idle_handle.cancel()
@@ -362,18 +462,67 @@ class SessionPool:
         if old is not None:
             await old.__aexit__(None,None,None)
     def _arm_idle(self):
-        # The task obtains the gate before closing; a new operation cancels the
-        # timer or changes its generation, so a stale callback cannot close it.
+        # A new operation changes the generation before using a link, so any
+        # previously queued idle callback cannot close the reused session.
         loop=asyncio.get_running_loop()
-        marker=object()
-        self.idle_generation=marker
-        self.idle_handle=loop.call_later(self.idle_seconds,
-                    lambda:loop.create_task(self._expire(marker)))
+        self.idle_generation=object()
+        self.idle_deadline=loop.time()+self.idle_seconds
+        self._schedule_idle(self.idle_generation)
+
+    def _schedule_idle(self,marker):
+        loop=asyncio.get_running_loop()
+        remaining=max(0,self.idle_deadline-loop.time())
+        delay=min(remaining,IDLE_CONTENTION_INTERVAL) if self.coordination_enabled else remaining
+        self.idle_handle=loop.call_later(delay,lambda:loop.create_task(self._expire(marker)))
+
     async def _expire(self,marker):
         async with self.gate:
-            if self.idle_generation is marker:
-                self._cancel_idle()
+            if self.idle_generation is not marker:
+                return
+            self._cancel_idle()
+            if self.session is None:
+                return
+            # Only inspect the local flock while idle. Never query, reconnect,
+            # or disconnect a link mid-operation. A process waiting for our
+            # link holds the operation lock, so yield it cooperatively.
+            expired=asyncio.get_running_loop().time()>=self.idle_deadline
+            requested=False
+            if self.coordination_enabled and not self.operation_active:
+                try:
+                    requested=LocalLease(OPERATION_LOCK).held_by_other()
+                except (OSError,RuntimeError,KeyError):
+                    # Fail safely by releasing our idle link if arbitration
+                    # cannot be checked, rather than blocking another client.
+                    requested=True
+            if expired or requested:
+                self.idle_generation=None
                 await self._release()
+            else:
+                self._schedule_idle(marker)
+
+    async def execute(self,key=None,value=None,*,approved_floor=None,pause=asyncio.sleep):
+        """Protect the entire request, including retries/readback, across processes.
+
+        A pool keeps the session lock until actual cleanup; the operation lock
+        is released between requests so another client can ask for an idle
+        connection to be yielded. No arbitration can repeat an uncertain write.
+        """
+        # Reject malformed writes before entering the arbitration queue.
+        if key is not None:
+            setter(key,value)
+        async with self.operation_gate:
+            if self.closed:
+                raise RuntimeError("Connexion fermée.")
+            self.coordination_enabled=True
+            lease=LocalLease(OPERATION_LOCK)
+            await lease.acquire(self.operation_timeout)
+            self.operation_active=True
+            try:
+                return await _execute_request(key,value,approved_floor=approved_floor,
+                                              session_factory=self.acquire,pause=pause)
+            finally:
+                self.operation_active=False
+                lease.release()
     @asynccontextmanager
     async def acquire(self):
         async with self.gate:
@@ -423,8 +572,8 @@ class ReuseBackend:
             self.loop.close()
     async def execute(self,key=None,value=None,*,approved_floor=None):
         if self.closed:raise RuntimeError("Connexion fermée.")
-        future=asyncio.run_coroutine_threadsafe(execute(key,value,
-            approved_floor=approved_floor,session_factory=self.pool.acquire),self.loop)
+        future=asyncio.run_coroutine_threadsafe(self.pool.execute(key,value,
+            approved_floor=approved_floor),self.loop)
         return await asyncio.wrap_future(future)
     def close(self):
         if self.closed:return

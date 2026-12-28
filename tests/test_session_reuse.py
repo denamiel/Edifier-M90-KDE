@@ -1,5 +1,8 @@
 import asyncio
 import unittest
+import os
+import tempfile
+from unittest.mock import patch
 from edifier_m90.bluez import SessionPool, ReuseBackend, execute, TransientBLEError
 from test_reconnect import Device, Link, no_wait
 from edifier_m90.protocol import setter
@@ -74,12 +77,14 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
 
 class BridgeTests(unittest.TestCase):
     def test_separate_qt_event_loops_share_connection_and_shutdown(self):
-        d=PoolDevice();backend=ReuseBackend(d)
-        try:
-            asyncio.run(backend.execute())
-            asyncio.run(backend.execute())
-            self.assertEqual(d.opens,1);self.assertEqual(d.reads,[None,None])
-        finally:backend.close()
+        d=PoolDevice()
+        with tempfile.TemporaryDirectory() as runtime, patch.dict(os.environ,{"XDG_RUNTIME_DIR":runtime}):
+            backend=ReuseBackend(d)
+            try:
+                asyncio.run(backend.execute())
+                asyncio.run(backend.execute())
+                self.assertEqual(d.opens,1);self.assertEqual(d.reads,[None,None])
+            finally:backend.close()
         self.assertEqual(d.closes,1)
         self.assertFalse(backend.thread.is_alive())
 
