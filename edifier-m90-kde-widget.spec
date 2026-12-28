@@ -1,9 +1,9 @@
-%global commit 6c9840ac283e19862bf0778ef7ebab8e1f76923e
+%global commit b822c55c67cd618938e5f5cf911713d86fbe0f53
 %global appletid org.denamiel.edifierm90
 
 Name:           edifier-m90-kde-widget
 Version:        0.1.0
-Release:        0.2.rc2%{?dist}
+Release:        0.3.rc3%{?dist}
 Summary:        Plasmoïde natif configurable pour Edifier M90
 License:        MIT
 URL:            https://github.com/denamiel/Edifier-M90-KDE
@@ -89,6 +89,8 @@ bash widget/tests/test_plasma_viewer_glass.sh
 %{_datadir}/plasma/plasmoids/%{appletid}/
 
 %changelog
+* Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.3.rc3
+- Déplace l’état de lecture dans l’infobulle Actualiser et réduit la hauteur minimale.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.2.rc2
 - Ajoute le verre dépoli réglable et son repli sûr pour Plasma 6.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.1.rc1
