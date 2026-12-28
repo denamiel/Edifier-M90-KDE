@@ -92,18 +92,28 @@ class Window(QMainWindow):
         for slider in self.eq_controls:
             slider.setEnabled(allowed and self.state.get("profile")==3 and self.state.get("eq") is not None)
     def show_state(self,state):
-        self.state=state
-        self.status.setText(f"Connecté · micrologiciel {state['firmware']} · dernière lecture confirmée" + (" · simulation" if self.demo else ""))
-        if state.get("_notice"):self.status.setText(self.status.text()+" · "+state["_notice"])
-        if state["firmware"]!=KNOWN_FIRMWARE:self.status.setText(self.status.text()+" · lecture seule")
+        partial=bool(state.get("_partial"))
+        same_device=(self.state.get("name")==state.get("name") and
+                     self.state.get("firmware")==state.get("firmware"))
+        self.state=({**self.state,**state} if partial and same_device else dict(state))
+        if "_notice" not in state:self.state.pop("_notice",None)
+        status=f"M90 identifié · micrologiciel {state['firmware']}"
+        status+=(" · Réglage relu (autres valeurs : lectures précédentes)" if partial else " · Lecture complète terminée")
+        if self.demo:status+=" · simulation"
+        if state.get("_notice"):status+=" · "+state["_notice"]
+        if state["firmware"]!=KNOWN_FIRMWARE:status+=" · lecture seule"
+        self.status.setText(status)
+        # Repaint from merged confirmed state; no widget signal issues a write.
         for key,control in self.controls.items():
-            value=state.get(key)
-            if value is None:continue
+            value=self.state.get(key)
+            if value is None:
+                if isinstance(control,QComboBox):control.setCurrentIndex(-1)
+                continue
             if isinstance(control,QComboBox):control.setCurrentIndex(control.findData(value))
             elif isinstance(control,QCheckBox):control.setChecked(value)
             elif isinstance(control,QSlider):control.setValue(value)
-        if state.get("eq"):
-            for record,slider in zip(state["eq"],self.eq_controls):slider.setValue(record[3]-6)
+        if self.state.get("eq"):
+            for record,slider in zip(self.state["eq"],self.eq_controls):slider.setValue(record[3]-6)
     def failure(self,msg):
         self.state={};self.status.setText("Dernières valeurs non confirmées : "+msg+" · Actualise avant une nouvelle commande.")
     def finished(self):
