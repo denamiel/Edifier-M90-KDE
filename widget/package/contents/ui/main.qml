@@ -114,6 +114,7 @@ PlasmoidItem {
         SettingLabel { label: choiceRow.label; symbol: choiceRow.symbol }
         PC.ComboBox {
             implicitWidth: Kirigami.Units.gridUnit * 7
+            implicitHeight: Kirigami.Units.gridUnit * 1.6
             Layout.fillWidth: true
             model: choiceRow.choices
             currentIndex: root.has(choiceRow.key) ? choiceRow.codes.indexOf(m90.state[choiceRow.key]) : -1
