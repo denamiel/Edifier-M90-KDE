@@ -23,9 +23,9 @@ class Worker(QThread):
 class Window(QMainWindow):
     def __init__(self,demo=False):
         super().__init__();self.backend=Demo().execute if demo else execute
-        self.demo=demo;self.worker=None;self.state={};self.buttons={};self.controls={};self.eq_controls=[]
+        self.demo=demo;self.worker=None;self.state={};self.controls={};self.eq_controls=[];self.slider_timers=[]
         self.setWindowTitle("Edifier M90 KDE"+(" — simulation" if demo else ""))
-        self.resize(650,460)
+        self.resize(550,420)
         root=QWidget();self.setCentralWidget(root);layout=QVBoxLayout(root)
         header=QHBoxLayout();title=QLabel("Edifier M90");font=title.font();font.setPointSize(font.pointSize()+7);font.setBold(True);title.setFont(font)
         header.addWidget(title);header.addStretch();self.refresh=QPushButton("Actualiser");self.refresh.setIcon(QIcon.fromTheme("view-refresh"));self.refresh.clicked.connect(lambda:self.start());header.addWidget(self.refresh);layout.addLayout(header)
@@ -42,32 +42,52 @@ class Window(QMainWindow):
             self.add_row(form,key,label,QCheckBox("Activé"))
         self.add_row(form,"timer","Arrêt programmé",self.combobox({0:"Désactivé",15:"15 minutes"}))
         tabs.addTab(general,"Commandes")
-        eq=QWidget();eq_layout=QVBoxLayout(eq);eq_layout.addWidget(QLabel("Choisis le profil Custom, puis applique chaque bande séparément."))
+        eq=QWidget();eq_layout=QVBoxLayout(eq);eq_layout.addWidget(QLabel("Choisis le profil Custom. Les réglages sont transmis au relâchement des curseurs."))
         bands=QHBoxLayout();eq_layout.addLayout(bands)
         for i,f in enumerate(FREQUENCIES):
             col=QVBoxLayout(); lab=QLabel(f"{f} Hz");lab.setAlignment(Qt.AlignmentFlag.AlignHCenter);col.addWidget(lab)
             slider=QSlider(Qt.Orientation.Vertical);slider.setRange(-6,6);slider.setTickPosition(QSlider.TickPosition.TicksBothSides);col.addWidget(slider,alignment=Qt.AlignmentFlag.AlignHCenter)
-            val=QLabel("0 dB");val.setAlignment(Qt.AlignmentFlag.AlignHCenter);slider.valueChanged.connect(lambda n,l=val:l.setText(f"{n/2:+.1f} dB"));col.addWidget(val);button=QPushButton("OK");button.setToolTip(f"Appliquer la bande {f} Hz");button.clicked.connect(lambda _,index=i:self.apply_eq(index));col.addWidget(button);self.eq_controls.append((slider,button));bands.addLayout(col)
+            val=QLabel("0 dB");val.setAlignment(Qt.AlignmentFlag.AlignHCenter);slider.valueChanged.connect(lambda n,l=val:l.setText(f"{n/2:+.1f} dB"));col.addWidget(val)
+            self.eq_controls.append(slider);self.bind_slider(slider,lambda index=i:self.apply_eq(index));bands.addLayout(col)
         tabs.addTab(eq,"Égaliseur")
-        info=QLabel("Préversion "+VERSION+" · Connexion locale BlueZ · Aucun appairage audio automatique.");info.setWordWrap(True);layout.addWidget(info)
+        info=QLabel("Préversion "+VERSION+" · Commandes directes · Vérification après chaque réglage.");info.setWordWrap(True);layout.addWidget(info)
         self.configure()
     def combobox(self,values):
         x=QComboBox()
         for v,label in values.items():x.addItem(label,v)
         return x
     def add_row(self,form,key,label,widget,control=None):
-        row=QHBoxLayout();row.addWidget(widget,1);button=QPushButton("Appliquer");button.clicked.connect(lambda _,k=key:self.apply(k));row.addWidget(button);form.addRow(label,row);self.controls[key]=control or widget;self.buttons[key]=button
+        c=control or widget
+        self.controls[key]=c
+        form.addRow(label,widget)
+        if isinstance(c,QComboBox):
+            # activated is emitted only by a user choice, not by setCurrentIndex.
+            c.activated.connect(lambda _,k=key:self.apply(k))
+        elif isinstance(c,QCheckBox):
+            c.clicked.connect(lambda _,k=key:self.apply(k))
+        elif isinstance(c,QSlider):
+            self.bind_slider(c,lambda k=key:self.apply(k))
+    def bind_slider(self,slider,callback):
+        timer=QTimer(self);timer.setSingleShot(True);timer.setInterval(300)
+        timer.timeout.connect(callback)
+        self.slider_timers.append(timer)
+        slider.sliderPressed.connect(timer.stop)
+        slider.sliderReleased.connect(lambda:timer.start() if slider.isEnabled() else None)
+        # actionTriggered handles keyboard/wheel actions, including track clicks.
+        # Programmatic setValue used when reloading state does not emit it.
+        slider.actionTriggered.connect(lambda _:timer.start() if slider.isEnabled() and not slider.isSliderDown() else None)
+    def cancel_pending(self):
+        for timer in self.slider_timers:timer.stop()
     def configure(self):
-        busy=self.worker is not None and self.worker.isRunning()
+        busy=self.worker is not None
         self.refresh.setEnabled(not busy)
         allowed=self.state.get("firmware")==KNOWN_FIRMWARE and not busy
         for key,control in self.controls.items():
             enable=allowed and self.state.get(key) is not None
             if key=="timer" and self.state.get(key) not in (0,15):enable=False
-            control.setEnabled(enable);self.buttons[key].setEnabled(enable)
-        for slider,button in self.eq_controls:
-            enable=allowed and self.state.get("profile")==3 and self.state.get("eq") is not None
-            slider.setEnabled(enable);button.setEnabled(enable)
+            control.setEnabled(enable)
+        for slider in self.eq_controls:
+            slider.setEnabled(allowed and self.state.get("profile")==3 and self.state.get("eq") is not None)
     def show_state(self,state):
         self.state=state
         self.status.setText(f"Connecté · micrologiciel {state['firmware']} · dernière lecture confirmée" + (" · simulation" if self.demo else ""))
@@ -80,7 +100,7 @@ class Window(QMainWindow):
             elif isinstance(control,QCheckBox):control.setChecked(value)
             elif isinstance(control,QSlider):control.setValue(value)
         if state.get("eq"):
-            for record,(slider,_) in zip(state["eq"],self.eq_controls):slider.setValue(record[3]-6)
+            for record,slider in zip(state["eq"],self.eq_controls):slider.setValue(record[3]-6)
     def failure(self,msg):
         self.state={};self.status.setText("Dernières valeurs non confirmées : "+msg+" · Actualise avant une nouvelle commande.")
     def finished(self):
@@ -89,20 +109,35 @@ class Window(QMainWindow):
         self.configure()
     def start(self,key=None,value=None):
         if self.worker is not None:return
+        self.cancel_pending()
         self.status.setText("Lecture Bluetooth en cours…" if key is None else "Application et vérification du réglage…")
         self.worker=Worker(self.backend,key,value);self.worker.result.connect(self.show_state);self.worker.failure.connect(self.failure);self.worker.finished.connect(self.finished);self.worker.start();self.configure()
     def apply(self,key):
         c=self.controls[key]
+        if self.worker is not None or not c.isEnabled() or self.state.get(key) is None:return
         value=c.currentData() if isinstance(c,QComboBox) else c.isChecked() if isinstance(c,QCheckBox) else c.value()
-        if value==self.state.get(key):return
-        if key in ("volume","source") and not self.demo and QMessageBox.question(self,"Confirmer le réglage","Ce réglage peut modifier le niveau sonore ou la source. Continuer ?")!=QMessageBox.StandardButton.Yes:return
+        previous=self.state[key]
+        if value==previous:return
+        # A large sudden volume increase deserves one explicit confirmation.
+        if key=="volume" and not self.demo and value-previous>=12:
+            self.cancel_pending()
+            if QMessageBox.question(self,"Confirmer le volume",f"Augmenter le volume de {previous}/50 à {value}/50 ?")!=QMessageBox.StandardButton.Yes:
+                c.setValue(previous)
+                return
         self.start(key,value)
     def apply_eq(self,index):
-        old=list(self.state["eq"][index]);old[3]=self.eq_controls[index][0].value()+6;self.start("eq",old)
+        slider=self.eq_controls[index]
+        if self.worker is not None or not slider.isEnabled() or not self.state.get("eq"):return
+        old=list(self.state["eq"][index])
+        gain=slider.value()+6
+        if gain==old[3]:return
+        old[3]=gain
+        self.start("eq",old)
     def closeEvent(self,event):
         if self.worker is not None:
             self.status.setText("Attends la fin de la liaison Bluetooth avant de fermer.");event.ignore()
-        else:event.accept()
+        else:
+            self.cancel_pending();event.accept()
 
 def main():
     demo="--demo" in sys.argv or "--smoke-test" in sys.argv
