@@ -51,6 +51,9 @@ jobs:
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.5.rc5.fc45'
           rpm -V edifier-m90-kde
           rpm -V edifier-m90-kde-widget
+          mkdir -p "$GITHUB_WORKSPACE/e1-rpms"
+          cp -- "$app" "$widget" "$GITHUB_WORKSPACE/e1-rpms/"
+          (cd "$GITHUB_WORKSPACE/e1-rpms" && sha256sum ./*.rpm > SHA256SUMS)
           echo 'Deux RPM candidats installés et vérifiés, aucune publication.'
       - name: Démarrage réel des points d'entrée installés en simulation
         shell: bash
@@ -76,3 +79,10 @@ jobs:
           grep -F 'EdifierWidget smoke: EQ confirmé' "$log"
           ! grep -E 'Error loading QML file|is not a type|Cannot assign|ReferenceError|module .* is not installed|Binding loop' "$log"
           echo 'Application et widget natifs installés validés en simulation, aucun matériel utilisé.'
+      - name: Conserver les RPM candidats pour essais matériels privés
+        uses: actions/upload-artifact@v4
+        with:
+          name: edifier-e1-rpms-fedora45
+          path: e1-rpms/
+          if-no-files-found: error
+          retention-days: 7
