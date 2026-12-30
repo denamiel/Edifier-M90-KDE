@@ -59,7 +59,7 @@ jobs:
           gpgcheck=1
           gpgkey=$base/$project/pubkey.gpg
           EOF
-            dnf --refresh --enable-repo="edifier-$channel" repoquery --repo="edifier-$channel" --queryformat '%{name}-%{version}-%{release}.%{arch}' edifier-m90-kde edifier-m90-kde-widget | tee "$dir/available.txt"
+            dnf --repo="edifier-$channel" --refresh repoquery --qf '%{name}-%{version}-%{release}.%{arch}' edifier-m90-kde edifier-m90-kde-widget | tee "$dir/available.txt"
             grep -Fx "edifier-m90-kde-$appver.fc45.noarch" "$dir/available.txt"
             grep -Fx "edifier-m90-kde-widget-$widgetver.fc45.x86_64" "$dir/available.txt"
           done
