@@ -1,0 +1,88 @@
+name: Qualification E1 BLE (sans publication)
+on:
+  push:
+    branches: [codex/e1-arbitrage-ble]
+permissions:
+  contents: read
+jobs:
+  fedora45:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 25
+    steps:
+      - name: Dépendances Fedora
+        run: >
+          dnf -y install git rpm-build cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel
+          python3-devel python3-pyside6 python3-dbus-next desktop-file-utils plasma-sdk
+          plasma-desktop dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers
+          libglvnd-glx python3-pillow
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Répéter la coordination entre vrai pont applicatif et vrai helper widget
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          for i in {1..5}; do
+            python3 -m unittest discover -s tests -p test_coordination.py -v
+            echo "Série de coordination $i/5 réussie."
+          done
+      - name: Construire les deux RPM candidats et exécuter toutes leurs suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          app_spec="$GITHUB_WORKSPACE/packaging/fedora/edifier-m90-kde.spec"
+          widget_spec="$GITHUB_WORKSPACE/edifier-m90-kde-widget.spec"
+          source=$(awk '/^%global commit / {print $3}' "$app_spec")
+          test "$source" = "$(awk '/^%global commit / {print $3}' "$widget_spec")"
+          git -c safe.directory="$GITHUB_WORKSPACE" cat-file -e "$source^{commit}"
+          mkdir -p "$work"/{SOURCES,BUILD,BUILDROOT,RPMS,SRPMS}
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --format=tar.gz --prefix="Edifier-M90-KDE-$source/" "$source" > "$work/SOURCES/Edifier-M90-KDE-$source.tar.gz"
+          rpmbuild -bb --define "_topdir $work" "$app_spec"
+          rpmbuild -bb --define "_topdir $work" "$widget_spec"
+          app="$work/RPMS/noarch/edifier-m90-kde-0.1.0-0.9.rc9.fc45.noarch.rpm"
+          widget="$work/RPMS/x86_64/edifier-m90-kde-widget-0.1.0-0.5.rc5.fc45.x86_64.rpm"
+          test -s "$app"; test -s "$widget"
+          dnf -y install "$app" "$widget"
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.9.rc9.fc45'
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.5.rc5.fc45'
+          rpm -V edifier-m90-kde
+          rpm -V edifier-m90-kde-widget
+          mkdir -p "$GITHUB_WORKSPACE/e1-rpms"
+          cp -- "$app" "$widget" "$GITHUB_WORKSPACE/e1-rpms/"
+          (cd "$GITHUB_WORKSPACE/e1-rpms" && sha256sum ./*.rpm > SHA256SUMS)
+          echo 'Deux RPM candidats installés et vérifiés, aucune publication.'
+      - name: Démarrage réel des points d'entrée installés en simulation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /
+          export PYTHONDONTWRITEBYTECODE=1
+          QT_QPA_PLATFORM=offscreen timeout 30 edifier-m90-kde --smoke-test
+          export QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME=generic QT_NO_XDG_DESKTOP_PORTAL=1
+          export XDG_CURRENT_DESKTOP=KDE QT_FORCE_STDERR_LOGGING=1
+          export EDIFIER_WIDGET_SMOKE_TEST=1 EDIFIER_WIDGET_SMOKE_HELPER=/usr/libexec/edifier-m90-kde-widget-helper
+          export XDG_RUNTIME_DIR=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          log=$(mktemp)
+          set +e
+          xvfb-run -a -s '-screen 0 1280x720x24' dbus-run-session -- timeout 30s plasmoidviewer -a /usr/share/plasma/plasmoids/org.denamiel.edifierm90 -l floating -f planar -s 600x480 > "$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          test "$status" = 124 -o "$status" = 0
+          grep -F 'EdifierWidget smoke: configuration chargée' "$log"
+          grep -F 'EdifierWidget smoke: pourcentage du flou confirmé 0 55 100' "$log"
+          grep -F 'EdifierWidget smoke: EQ confirmé' "$log"
+          ! grep -E 'Error loading QML file|is not a type|Cannot assign|ReferenceError|module .* is not installed|Binding loop' "$log"
+          echo 'Application et widget natifs installés validés en simulation, aucun matériel utilisé.'
+      - name: Conserver les RPM candidats pour essais matériels privés
+        uses: actions/upload-artifact@v4
+        with:
+          name: edifier-e1-rpms-fedora45
+          path: e1-rpms/
+          if-no-files-found: error
+          retention-days: 7

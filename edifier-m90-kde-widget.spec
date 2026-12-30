@@ -1,9 +1,9 @@
-%global commit d1f7540173933fe01f0f974a6e23dc0ba09efb24
+%global commit d5a7b63ce3ce3d9b792fcb380ee53607a96a9ef7
 %global appletid org.denamiel.edifierm90
 
 Name:           edifier-m90-kde-widget
 Version:        0.1.0
-Release:        0.4.rc4%{?dist}
+Release:        0.5.rc5%{?dist}
 Summary:        Plasmoïde natif configurable pour Edifier M90
 License:        MIT
 URL:            https://github.com/denamiel/Edifier-M90-KDE
@@ -23,7 +23,7 @@ BuildRequires:  xorg-x11-xauth
 BuildRequires:  mesa-dri-drivers
 BuildRequires:  libglvnd-glx
 BuildRequires:  python3-pillow
-Requires:       edifier-m90-kde >= 0.1.0-0.8.rc8
+Requires:       edifier-m90-kde >= 0.1.0-0.9.rc9
 Requires:       plasma-workspace >= 6
 Requires:       kf6-kirigami
 Requires:       qt6-qtdeclarative
@@ -90,6 +90,8 @@ bash widget/tests/test_plasma_viewer_glass.sh
 %{_datadir}/plasma/plasmoids/%{appletid}/
 
 %changelog
+* Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.5.rc5
+- Candidat : partage du mécanisme d’arbitrage du moteur RC9.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.4.rc4
 - Affiche en direct le pourcentage du flou dans la configuration.
 * Mon Dec 28 2026 Edifier M90 KDE contributors - 0.1.0-0.3.rc3

@@ -6,7 +6,7 @@ import json
 import signal
 import sys
 
-from edifier_m90.bluez import SessionPool, execute
+from edifier_m90.bluez import SessionPool
 from edifier_m90.demo import Demo
 from edifier_m90.protocol import setter
 
@@ -39,7 +39,7 @@ async def serve(demo=False):
     async def backend(key, value, approved_floor=None):
         if simulation is not None:
             return await simulation.execute(key, value)
-        return await execute(key, value, approved_floor=approved_floor, session_factory=pool.acquire)
+        return await pool.execute(key, value, approved_floor=approved_floor)
 
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=4096)
