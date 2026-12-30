@@ -1,0 +1,113 @@
+name: Vérification COPR signée RC9 et RC5
+on:
+  push:
+    branches: [codex/qualifier-copr-e1-signe]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 30
+    steps:
+      - name: Dépendances et outils de vérification
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install curl gnupg2 rpm dnf5 plasma-sdk plasma-desktop dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers libglvnd-glx python3-pillow
+      - name: Contrôler les clés COPR et les quatre RPM officiels
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/edifier-signed"
+          mkdir -p "$work"/{standard,testing}
+          base=https://download.copr.fedorainfracloud.org/results/pdenams
+          for channel in standard testing; do
+            if [[ "$channel" == standard ]]; then
+              project=Edifier-M90-KDE
+              expected=C6C3B812F158DF0479CDACC4796507B222E7D99F
+              appbuild=11604918; widgetbuild=11606570; appver=0.1.0-0.8.rc8; widgetver=0.1.0-0.4.rc4
+            else
+              project=Edifier-M90-KDE-testing
+              expected=ABE4A6EE9868C20B333AF7A0504EBB90FFB61349
+              appbuild=11611085; widgetbuild=11611086; appver=0.1.0-0.9.rc9; widgetver=0.1.0-0.5.rc5
+            fi
+            dir="$work/$channel"
+            curl --fail --location --retry 2 "$base/$project/pubkey.gpg" -o "$dir/key.gpg"
+            actual=$(gpg --batch --show-keys --with-colons "$dir/key.gpg" | awk -F: '$1=="fpr"{print $10;exit}')
+            test "$actual" = "$expected"
+            echo "COPR KEY $channel $actual"
+            mkdir "$dir/rpmdb"
+            rpm --dbpath "$dir/rpmdb" --initdb
+            rpmkeys --dbpath "$dir/rpmdb" --import "$dir/key.gpg"
+            rpmkeys --import "$dir/key.gpg"
+            for entry in "edifier-m90-kde $appbuild $appver noarch" "edifier-m90-kde-widget $widgetbuild $widgetver x86_64"; do
+              read -r pkg build version arch <<< "$entry"
+              file="$pkg-$version.fc45.$arch.rpm"
+              curl -fsSL --retry 2 "$base/$project/fedora-45-x86_64/$build-$pkg/$file" -o "$dir/$file"
+              rpmkeys --dbpath "$dir/rpmdb" --checksig --verbose "$dir/$file" | tee "$dir/$pkg.signature"
+              grep -Ei 'Signature.*: OK' "$dir/$pkg.signature"
+              ! grep -Ei 'NOKEY|NOT OK|BAD|NOTTRUSTED' "$dir/$pkg.signature"
+              test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$dir/$file")" = "$pkg-$version.fc45.$arch"
+              sha256sum "$dir/$file"
+            done
+            cat > "/etc/yum.repos.d/edifier-$channel.repo" <<EOF
+          [edifier-$channel]
+          name=Edifier COPR $channel
+          baseurl=$base/$project/fedora-45-x86_64/
+          enabled=0
+          gpgcheck=1
+          gpgkey=$base/$project/pubkey.gpg
+          EOF
+            dnf --refresh --enable-repo="edifier-$channel" repoquery --repo="edifier-$channel" --queryformat '%{name}-%{version}-%{release}.%{arch}' edifier-m90-kde edifier-m90-kde-widget | tee "$dir/available.txt"
+            grep -Fx "edifier-m90-kde-$appver.fc45.noarch" "$dir/available.txt"
+            grep -Fx "edifier-m90-kde-widget-$widgetver.fc45.x86_64" "$dir/available.txt"
+          done
+      - name: Installer le standard signé et mettre à niveau conjointement
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/edifier-signed"
+          dnf -y --setopt=localpkg_gpgcheck=1 install "$work"/standard/*.rpm
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.8.rc8.fc45'
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.4.rc4.fc45'
+          dnf -y --setopt=localpkg_gpgcheck=1 upgrade "$work"/testing/*.rpm
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.9.rc9.fc45'
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.5.rc5.fc45'
+          rpm -V edifier-m90-kde edifier-m90-kde-widget
+          echo 'COPR_SIGNED_UPGRADE_OK'
+      - name: Exécuter les deux interfaces installées sans matériel ni commandes BLE
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /
+          export PYTHONDONTWRITEBYTECODE=1
+          QT_QPA_PLATFORM=offscreen timeout 30 edifier-m90-kde --smoke-test
+          export QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software QT_QPA_PLATFORMTHEME=generic QT_NO_XDG_DESKTOP_PORTAL=1
+          export XDG_CURRENT_DESKTOP=KDE QT_FORCE_STDERR_LOGGING=1
+          export EDIFIER_WIDGET_SMOKE_TEST=1 EDIFIER_WIDGET_SMOKE_HELPER=/usr/libexec/edifier-m90-kde-widget-helper
+          export XDG_RUNTIME_DIR=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          log=$(mktemp)
+          set +e
+          xvfb-run -a -s '-screen 0 1280x720x24' dbus-run-session -- timeout 30s plasmoidviewer -a /usr/share/plasma/plasmoids/org.denamiel.edifierm90 -l floating -f planar -s 600x480 > "$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          test "$status" = 124 -o "$status" = 0
+          grep -F 'EdifierWidget smoke: configuration chargée' "$log"
+          grep -F 'EdifierWidget smoke: pourcentage du flou confirmé 0 55 100' "$log"
+          grep -F 'EdifierWidget smoke: EQ confirmé' "$log"
+          ! grep -E 'Error loading QML file|is not a type|Cannot assign|ReferenceError|module .* is not installed|Binding loop' "$log"
+          echo COPR_SIGNED_UI_OK
+      - name: Retour conjoint aux versions standard signées
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/edifier-signed"
+          dnf -y --setopt=localpkg_gpgcheck=1 downgrade "$work"/standard/*.rpm
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.8.rc8.fc45'
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.4.rc4.fc45'
+          rpm -V edifier-m90-kde edifier-m90-kde-widget
+          ! dnf repolist --enabled | grep -F edifier-testing
+          echo COPR_SIGNED_ROLLBACK_OK
