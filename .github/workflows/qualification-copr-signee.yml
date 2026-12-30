@@ -20,17 +20,17 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/edifier-signed"
-          mkdir -p "$work"/{standard,testing}
+          mkdir -p "$work"/{old,current}
           base=https://download.copr.fedorainfracloud.org/results/pdenams
-          for channel in standard testing; do
-            if [[ "$channel" == standard ]]; then
+          for channel in old current; do
+            if [[ "$channel" == old ]]; then
               project=Edifier-M90-KDE
               expected=C6C3B812F158DF0479CDACC4796507B222E7D99F
               appbuild=11604918; widgetbuild=11606570; appver=0.1.0-0.8.rc8; widgetver=0.1.0-0.4.rc4
             else
-              project=Edifier-M90-KDE-testing
-              expected=ABE4A6EE9868C20B333AF7A0504EBB90FFB61349
-              appbuild=11611085; widgetbuild=11611086; appver=0.1.0-0.9.rc9; widgetver=0.1.0-0.5.rc5
+              project=Edifier-M90-KDE
+              expected=C6C3B812F158DF0479CDACC4796507B222E7D99F
+              appbuild=11619643; widgetbuild=11619644; appver=0.1.0-0.9.rc9; widgetver=0.1.0-0.5.rc5
             fi
             dir="$work/$channel"
             curl --fail --location --retry 2 "$base/$project/pubkey.gpg" -o "$dir/key.gpg"
@@ -51,6 +51,7 @@ jobs:
               test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$dir/$file")" = "$pkg-$version.fc45.$arch"
               sha256sum "$dir/$file"
             done
+            if [[ "$channel" == old ]]; then continue; fi
             cat > "/etc/yum.repos.d/edifier-$channel.repo" <<EOF
           [edifier-$channel]
           name=Edifier COPR $channel
@@ -62,16 +63,25 @@ jobs:
             dnf --repo="edifier-$channel" --refresh repoquery --qf '%{name}-%{version}-%{release}.%{arch}\n' edifier-m90-kde edifier-m90-kde-widget | tee "$dir/available.txt"
             grep -Fx "edifier-m90-kde-$appver.fc45.noarch" "$dir/available.txt"
             grep -Fx "edifier-m90-kde-widget-$widgetver.fc45.x86_64" "$dir/available.txt"
+            for file in "$dir"/*.rpm; do
+              nevra=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$file")
+              url=$(dnf --repo="edifier-$channel" repoquery --location "$nevra" | grep -E '^https://' | head -n1)
+              test -n "$url"
+              curl -fsSL --retry 2 "$url" -o "$dir/from-repo.rpm"
+              cmp "$file" "$dir/from-repo.rpm"
+              rm "$dir/from-repo.rpm"
+              echo "COPR_REPOSITORY_BYTES_OK $nevra"
+            done
           done
       - name: Installer le standard signé et mettre à niveau conjointement
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/edifier-signed"
-          dnf -y --setopt=localpkg_gpgcheck=1 install "$work"/standard/*.rpm
+          dnf -y --setopt=localpkg_gpgcheck=1 install "$work"/old/*.rpm
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.8.rc8.fc45'
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.4.rc4.fc45'
-          dnf -y --setopt=localpkg_gpgcheck=1 upgrade "$work"/testing/*.rpm
+          dnf -y --setopt=localpkg_gpgcheck=1 upgrade "$work"/current/*.rpm
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.9.rc9.fc45'
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.5.rc5.fc45'
           rpm -V edifier-m90-kde edifier-m90-kde-widget
@@ -105,9 +115,9 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/edifier-signed"
-          dnf -y --setopt=localpkg_gpgcheck=1 downgrade "$work"/standard/*.rpm
+          dnf -y --setopt=localpkg_gpgcheck=1 downgrade "$work"/old/*.rpm
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde)" = '0.1.0-0.8.rc8.fc45'
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' edifier-m90-kde-widget)" = '0.1.0-0.4.rc4.fc45'
           rpm -V edifier-m90-kde edifier-m90-kde-widget
-          ! dnf repolist --enabled | grep -F edifier-testing
+          ! dnf repolist --enabled | grep -F edifier-current
           echo COPR_SIGNED_ROLLBACK_OK
