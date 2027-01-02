@@ -1,8 +1,10 @@
+import asyncio
 import json
 from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from edifier_m90.demo import Demo
 from helper import respond
 
@@ -35,6 +37,22 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError('interrompu')
         self.assertFalse((await respond({'key':'profile','value':1},fail))['ok'])
         self.assertEqual(self.calls,['profile'])
+
+    async def test_timeout_waits_for_cleanup_and_never_repeats_volume(self):
+        cleaned = asyncio.Event()
+        async def stalled(key, value, approved_floor=None):
+            self.calls.append((key,value))
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(.01)
+                cleaned.set()
+        with patch("helper.REQUEST_TIMEOUT", .01):
+            result = await respond({"key":"volume","value":8}, stalled)
+        self.assertFalse(result["ok"])
+        self.assertIn("aucune répétition automatique", result["message"])
+        self.assertTrue(cleaned.is_set())
+        self.assertEqual(self.calls, [("volume",8)])
 
     async def test_confirmation_forwarded(self):
         self.assertTrue((await respond({'key':'volume','value':39,'approved_floor':12},self.backend))['ok'])

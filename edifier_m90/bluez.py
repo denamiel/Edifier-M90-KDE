@@ -1,6 +1,7 @@
 """Local session through BlueZ D-Bus; no pairing, no audio transport."""
 import asyncio
 import fcntl
+import logging
 import os
 import threading
 import stat
@@ -21,6 +22,9 @@ LINK_LOCK = "edifier-m90-kde.lock"  # compatible with previous releases
 OPERATION_LOCK = "edifier-m90-kde-operation.lock"
 LOCK_TIMEOUT = 30
 IDLE_CONTENTION_INTERVAL = .15
+LOG = logging.getLogger(__name__)
+CLEANUP_LINK_NOTICE = "Liaison BLE : libération non confirmée ; aucune déconnexion supplémentaire automatique."
+CONNECT_NOTICE = "Liaison BLE : résultat de connexion inconnu ; aucune déconnexion sans propriété confirmée."
 
 class CoordinationTimeout(RuntimeError):
     """A cooperating client has not released its lock before the deadline."""
@@ -141,7 +145,7 @@ async def detect_candidate(objects,adapter_path,*,pause=asyncio.sleep,max_polls=
                 return path,props
             busy_count+=1
             if busy_count>=24:
-                raise RuntimeError("Liaison BLE occupée ou pas encore libérée. Réessaie après quelques secondes.")
+                raise RuntimeError("Liaison BLE occupée ou pas encore libérée. Ferme les autres interfaces Edifier, attends puis actualise. Si le blocage persiste, vérifie la connexion EDIFIER BLE dans Bluetooth.")
         else:
             busy_count=0
         await pause(.25)
@@ -202,7 +206,7 @@ class Session:
             if get((await self.objects()).get(path,{}).get(DEVICE,{}),"Connected",False):
                 raise TransientBLEError("Liaison BLE devenue occupée ; nouvelle tentative après attente.")
             self.stage = "Connexion BLE"
-            await asyncio.wait_for(self.device.call_connect(),timeout=25); self.owned=True
+            await self.connect_owned()
             self.stage = "Découverte des services BLE"
             chars=await wait_for_gatt(self.objects,path,disconnected=lambda:self.disconnect_reason)
             # Build the RX and TX proxies concurrently; RX properties use the same
@@ -259,22 +263,80 @@ class Session:
     def changed(self,iface,changes,invalidated):
         if iface==CHAR and "Value" in changes:
             self.queue.put_nowait(bytes(changes["Value"].value))
+    async def connect_owned(self, *, timeout=25, grace=2):
+        """Keep a pending D-Bus reply briefly if the caller is interrupted.
+
+        Only a successful reply permits cleanup of the connection. InProgress,
+        AlreadyConnected and an unanswered request never confer ownership.
+        """
+        pending = asyncio.create_task(self.device.call_connect())
+        try:
+            await asyncio.wait_for(asyncio.shield(pending), timeout)
+        except (asyncio.CancelledError, TimeoutError):
+            try:
+                await asyncio.wait_for(asyncio.shield(pending), grace)
+            except (asyncio.CancelledError, TimeoutError):
+                LOG.warning(CONNECT_NOTICE)
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            except Exception:
+                # A rejected connection is not ours to disconnect.
+                pass
+            else:
+                self.owned = True
+            raise
+        else:
+            self.owned = True
+
     async def __aexit__(self,*_):
+        # Don't release the local lease mid-cleanup just because the caller
+        # cancels (e.g. SIGTERM while the widget is exiting).
+        cleanup = asyncio.create_task(self._close())
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        cleanup.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _close(self):
         try:
             if self.rx and self.notifying and not self.disconnect_reason:
                 try: await asyncio.wait_for(self.rx.call_stop_notify(),3)
                 except Exception: pass
-            if self.owned and self.device and not self.disconnect_reason:
-                try:
-                    await asyncio.wait_for(self.device.call_disconnect(),5)
-                    # BlueZ can report the old Connected flag briefly after disconnect.
-                    # Hold the operation lock until the link is released (bounded).
-                    if self.path:
-                        for _ in range(8):
-                            props=(await self.objects()).get(self.path,{}).get(DEVICE,{})
-                            if not get(props,"Connected",False):break
-                            await asyncio.sleep(.35)
-                except Exception: pass
+            if self.owned and self.device:
+                if not self.disconnect_reason:
+                    try:
+                        await asyncio.wait_for(self.device.call_disconnect(),5)
+                    except Exception:
+                        # Even a failed reply can follow an actual disconnect.
+                        # Query the state; never repeat a global Disconnect
+                        # when another client may have taken over.
+                        pass
+                released = False
+                deadline = asyncio.get_running_loop().time() + 3.2
+                if self.path:
+                    for _ in range(8):
+                        remaining = deadline - asyncio.get_running_loop().time()
+                        if remaining <= 0:
+                            break
+                        try:
+                            data = await asyncio.wait_for(self.objects(), min(remaining, 1))
+                            if self.path not in data:
+                                released = True
+                                break
+                            props = data[self.path].get(DEVICE, {})
+                            if get(props, "Connected") is False:
+                                released = True
+                                break
+                        except Exception:
+                            pass
+                        await asyncio.sleep(min(.35, max(0, deadline - asyncio.get_running_loop().time())))
+                if not released:
+                    LOG.warning(CLEANUP_LINK_NOTICE)
             if self.scanning and self.adapter:
                 try: await asyncio.wait_for(self.adapter.call_stop_discovery(),3)
                 except Exception: pass

@@ -6,6 +6,7 @@
 #include <QQmlExtensionPlugin>
 #include <QtQml/qqml.h>
 #include <QDateTime>
+#include <QDebug>
 #include <QVariantMap>
 #include <cstdio>
 
@@ -25,7 +26,7 @@ public:
             stopping = true;
             fail(tr("Délai expiré ; actualise avant toute nouvelle commande."));
             process.terminate();
-            QTimer::singleShot(5000, this, [this] { if (stopping && process.state() != QProcess::NotRunning) process.kill(); });
+            QTimer::singleShot(20000, this, [this] { if (stopping && process.state() != QProcess::NotRunning) process.kill(); });
         });
         connect(&process, &QProcess::started, this, [this] { sendPending(); });
         connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
@@ -54,7 +55,15 @@ public:
                 active = false; deadline.stop(); emit changed();
             }
         });
-        connect(&process, &QProcess::readyReadStandardError, this, [this] { process.readAllStandardError(); });
+        connect(&process, &QProcess::readyReadStandardError, this, [this] {
+            // Only fixed, privacy-preserving diagnostics from the BLE engine.
+            // Never forward arbitrary D-Bus paths or helper exception strings.
+            const auto data = process.readAllStandardError();
+            if (data.contains("libération non confirmée"))
+                qWarning("Edifier M90 : libération de la liaison BLE non confirmée.");
+            if (data.contains("résultat de connexion inconnu"))
+                qWarning("Edifier M90 : résultat de connexion BLE inconnu.");
+        });
         connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
             if (error == QProcess::FailedToStart) fail(tr("Moteur du widget indisponible."));
         });
