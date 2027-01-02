@@ -64,6 +64,8 @@ class FakeLink(Session):
         return json.loads((self.runtime / "state.json").read_text())
 
     async def read(self, key):
+        if self.behavior == "pre-read-error" and key == "volume":
+            raise RuntimeError("Lecture préalable du volume impossible")
         return self.state()[key]
 
     async def send(self, payload):
@@ -79,7 +81,7 @@ class FakeLink(Session):
         state[key] = value
         (self.runtime / "state.json").write_text(json.dumps(state))
         log(self.runtime, self.actor, "write", key=key, value=value)
-        if self.behavior == "att-error":
+        if self.behavior in ("att-error", "att-error-volume"):
             # Simulate an ATT error after delivery; any reconnect must only read.
             self.behavior = "normal"
             raise TransientBLEError("ATT 0x0e après livraison simulée")
@@ -149,6 +151,8 @@ class CrossProcessTests(unittest.TestCase):
         if actor == "widget":
             request = {
                 "write-low": {"key": "sub", "value": 1},
+                "att-error-volume": {"key": "volume", "value": 8},
+                "pre-read-error": {"key": "volume", "value": 8},
                 "raise-volume": {"key": "volume", "value": 35, "approved_floor": 10},
                 "hang-after-write": {"key": "sub", "value": 2},
             }.get(mode, {})
@@ -243,6 +247,26 @@ class CrossProcessTests(unittest.TestCase):
         self.assertEqual(self.result(app)["sub"], 2)
         self.assertEqual([(e["actor"],e["value"]) for e in self.events() if e["action"]=="write"],
                          [("widget", 2)])
+
+    def test_widget_volume_error_after_delivery_is_not_replayed(self):
+        widget = self.start_child("widget", "att-error-volume")
+        self.wait_event("widget","write")
+        app = self.start_child("app","refresh")
+        self.assertEqual(self.result(widget)["volume"], 8)
+        self.assertEqual(self.result(app)["volume"], 8)
+        writes = [(e["actor"],e["key"],e["value"]) for e in self.events() if e["action"]=="write"]
+        self.assertEqual(writes, [("widget","volume",8)])
+
+    def test_widget_volume_pre_read_failure_does_not_issue_write(self):
+        widget = self.start_child("widget","pre-read-error")
+        out, err = widget.communicate(timeout=8)
+        self.assertEqual(widget.returncode, 0, err)
+        result = json.loads(out)
+        self.assertFalse(result["ok"])
+        self.assertIn("Lecture préalable",result["message"])
+        app = self.start_child("app","refresh")
+        self.assertEqual(self.result(app)["volume"], 5)
+        self.assertFalse(any(e["action"]=="write" for e in self.events()))
 
     def test_guard_remains_fresh_after_handoff(self):
         app = self.start_child("app", "app-idle")

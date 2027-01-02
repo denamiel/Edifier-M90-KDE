@@ -23,3 +23,6 @@ jobs:
       - name: Vérifier la coordination avec le vrai helper et le pont applicatif
         if: always()
         run: python3 -m unittest discover -s tests -p test_coordination.py -v
+      - name: Tester le délai interne du helper et les écritures non répétées
+        if: always()
+        run: python3 -m unittest discover -s widget/backend -p test_helper.py -v

@@ -10,6 +10,10 @@ from edifier_m90.bluez import SessionPool
 from edifier_m90.demo import Demo
 from edifier_m90.protocol import setter
 
+# Leave time for the backend's bounded cancellation and cleanup before Qt's
+# independent 240-second deadline. Never send a replacement request.
+REQUEST_TIMEOUT = 210
+
 
 async def respond(request, backend):
     try:
@@ -26,7 +30,12 @@ async def respond(request, backend):
             raise ValueError("Lecture invalide")
         if floor is not None and (key != "volume" or type(floor) is not int or not 0 <= floor <= 50):
             raise ValueError("Confirmation invalide")
-        result = await backend(key, value, approved_floor=floor)
+        try:
+            result = await asyncio.wait_for(backend(key, value, approved_floor=floor), REQUEST_TIMEOUT)
+        except TimeoutError:
+            message = ("Commande non confirmée (aucune répétition automatique)"
+                       if key is not None else "Lecture non confirmée")
+            return {"ok": False, "message": message + " : délai expiré ; actualise."}
         return {"ok": True, "state": result}
     except Exception as error:
         return {"ok": False, "message": str(error) or type(error).__name__}
